@@ -36,6 +36,7 @@ executables = (
     'fzsetup.py',
     'fztask.py',
     'fzupdate',
+    'milestones',
     'dil2graph',
     'graph2dil',
     'graph2dil-diff.sh',

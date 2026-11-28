@@ -178,6 +178,10 @@
             "window" : "_blank",
             "id": "WeekGoals_Overdue"
         },
+        "Milestone Dates" : {
+            "url" : "/cgi-bin/milestones-cgi.py",
+            "window" : "_blank"
+        },
         "CCF Clusters" : {
             "url" : "/cgi-bin/nodeboard-cgi.py?n=20250822225247.1&Z=true",
             "window" : "_blank"
