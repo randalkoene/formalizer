@@ -101,9 +101,9 @@ version = "0.1.0-0.1"
 
 
 def parse_options():
-    theepilog = ('See the Readme.md in the indicators.py source directory for more information.\n')
+    theepilog = ('See README.md in the indicators.py source directory for more information.\n')
 
-    parser = argparse.ArgumentParser(description='{{ brief_title }}.',epilog=theepilog)
+    parser = argparse.ArgumentParser(description='Update and test the reminder indicators shown as flashing buttons on Formalizer pages.',epilog=theepilog)
     parser.add_argument('-d', '--database', dest='dbname', help='specify database name (default: formalizer)')
     parser.add_argument('-s', '--schema', dest='schemaname', help='specify schema name (default: randalk)')
     parser.add_argument('-T', '--tests', dest='tests', action="store_true", help='Run all indicator tests')

@@ -4,7 +4,7 @@ This documents some traces through requested actions to help identify which call
 and possible problems that can occur. Traces will be collected whenever a new trace is needed
 to solve an issue.
 
-## Tracing "select" in Incomplete Nodes by Effective Target Date page
+## Tracing "select" in the Nodes Schedule page (Incomplete Nodes by Effective Target Date)
 
 Adding this trace, because around May/June 2026 a slowdown began to happen where it can
 take up to about a minute to complete a "select" request in order to then specify when a
