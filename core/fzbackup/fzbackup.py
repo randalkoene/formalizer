@@ -126,14 +126,27 @@ def make_backup():
     # create the backup name
     now = datetime.now()
     timestamp = now.strftime('%Y%m%d%H%M')
-    backuppath = backupconfig["backuproot"]+"formalizer-postgres-backup-"+timestamp+".gz"
+    backupname = "formalizer-postgres-backup-"+timestamp+".gz"
+    backuppath = backupconfig["backuproot"]+backupname
+    # Written under a hidden temporary name first and renamed only when complete, so that
+    # an interrupted or failed dump never looks like a backup (the other backup tools only
+    # use files named formalizer-postgres-backup-YYYYmmddHHMM.gz).
+    partialpath = backupconfig["backuproot"]+".partial-"+backupname
 
     # do the pg_dump to the designated file
-    # (--rsyncable lets restic store only the changed parts of each new backup off-site)
-    retcode = try_subprocess_check_output(f'pg_dump {args.dbname} | gzip --rsyncable > {backuppath}')
+    # (--rsyncable lets restic store only the changed parts of each new backup off-site;
+    # pipefail makes a pg_dump failure count, not only a gzip failure)
+    retcode = try_subprocess_check_output(
+        f"bash -o pipefail -c 'pg_dump {args.dbname} | gzip --rsyncable > {partialpath}'")
     if (retcode != 0):
         print(f'Unable to backup the {args.dbname} database to {backuppath}')
+        try_subprocess_check_output(f'rm -f {partialpath}')
         exit(retcode)
+    try:
+        os.replace(partialpath, backuppath)
+    except OSError as e:
+        print(f'Unable to rename {partialpath} to {backuppath}: {e}')
+        exit(1)
 
     print(f'Formalizer database ({args.dbname}) backed up to {backuppath}')
     exit(0)
