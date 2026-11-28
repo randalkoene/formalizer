@@ -297,6 +297,14 @@ gives its status in words (`40%`, `done`, `obsolete`, `replaced`,
   a short excerpt are shown. `node`, `search`, etc. still do not show that
   Node.
 - `topics`, `nnls`, `nnl <name>`
+- `milestones [--week-goals]`: the latest report of the `milestones` program
+  (`/var/www/webdata/formalizer/milestones-report.txt`, see
+  `tools/system/milestones/README.md`), with only the lines for Milestones in
+  scope. It says how old the report is, and asks for a new `milestones -u` run
+  when it is older than 26 hours. A "latest" Node outside scope is shown as
+  "(outside scope)". `--week-goals` keeps only the Milestones on
+  `week_main_goals` and their sub-Milestones. Used in the weekly Week Goals
+  update.
 - `changes [--no-mark]`: new or changed Nodes and new Log entries since the
   previous `changes`. This is how Claude catches up without rereading
   everything.

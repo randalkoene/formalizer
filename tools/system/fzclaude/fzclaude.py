@@ -51,6 +51,9 @@ SCOPE_PATH = os.path.join(STATE_DIR, 'scope.json')
 SNAPSHOT_PATH = os.path.join(STATE_DIR, 'snapshot.json')
 DISCLOSURE_PATH = os.path.join(STATE_DIR, 'disclosure.jsonl')
 PROPOSALS_DIR = os.path.join(STATE_DIR, 'proposals')
+# Written by the milestones program (tools/system/milestones), `milestones -u`.
+MILESTONES_REPORT = '/var/www/webdata/formalizer/milestones-report.txt'
+MILESTONES_REPORT_MAX_AGE_H = 26
 
 BY_CLAUDE = 'CLAUDECODE' in os.environ
 SESSION_ID = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
@@ -1148,6 +1151,70 @@ def cmd_nnl(args, cfg, scope):
         OUT.p(trailer)
 
 
+def cmd_milestones(args, cfg, scope):
+    """The latest report of the milestones program, limited to Milestones in scope."""
+    vis = scope['visible']
+    try:
+        mtime = os.path.getmtime(MILESTONES_REPORT)
+        with open(MILESTONES_REPORT) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return OUT.p("No Milestones report yet. Ask Randal to run `milestones -u` "
+                     "(after that day's `fzupdate -u`), on the Milestones page or the command line.")
+    age_h = (time.time() - mtime) / 3600
+    written = datetime.datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M')
+    OUT.p(f'Milestones report written {written} ({age_h:.1f} h ago).')
+    if age_h > MILESTONES_REPORT_MAX_AGE_H:
+        OUT.p(f"This report is older than {MILESTONES_REPORT_MAX_AGE_H} h. Ask Randal to run `milestones -u` "
+              "(after that day's `fzupdate -u`) before using it.")
+
+    keep = None
+    if args.week_goals:
+        keep = set()
+        stack = [n for n in (list_ids(['-L', 'week_main_goals']) or []) if n in vis]
+        while stack:
+            n = stack.pop()
+            if n not in keep:
+                keep.add(n)
+                stack.extend(c for c in vis[n]['deps'] if c in vis and is_milestone(vis[c]))
+        OUT.p(f'Limited to the {len(keep)} Milestones on week_main_goals and their sub-Milestones in scope.')
+
+    line_re = re.compile(r'^\s+(\d{14}\.\d+)\b(.*)$')
+    latest_re = re.compile(r'(latest: )(\d{14}\.\d+)')
+    counts = {'section': None, 'shown': 0, 'hidden': 0}
+
+    def close_section():
+        if counts['section'] is not None:
+            note = (f" ({counts['hidden']} outside scope or not selected)"
+                    if counts['hidden'] and cfg.get('show_hidden_counts', True) else '')
+            OUT.p(f"  {counts['shown']} shown{note}")
+
+    def latest(mm):
+        lid = mm.group(2)
+        if lid in vis:
+            OUT.nodes.add(lid)
+            return mm.group(0)
+        return mm.group(1) + '(outside scope)'
+
+    for line in lines[2:]:  # skip the title line and the count of all Milestones
+        m = line_re.match(line)
+        if not m:
+            if line.strip():
+                close_section()
+                counts.update(section=line.strip(), shown=0, hidden=0)
+                OUT.p('')
+                OUT.p(line.strip())
+            continue
+        nid = m.group(1)
+        if nid not in vis or (keep is not None and nid not in keep):
+            counts['hidden'] += 1
+            continue
+        OUT.nodes.add(nid)
+        OUT.p('  ' + nid + latest_re.sub(latest, m.group(2)))
+        counts['shown'] += 1
+    close_section()
+
+
 def cmd_map(args, cfg, scope):
     vis = scope['visible']
     pred, what, hint = node_filter(args, vis)
@@ -2063,6 +2130,10 @@ def build_parser():
     p.add_argument('name')
     filters(p)
     paging(p)
+    p = sub.add_parser('milestones', help='latest report of the milestones program (Milestone target dates '
+                                          'that follow their dependencies), Milestones in scope only')
+    p.add_argument('--week-goals', action='store_true',
+                   help='only Milestones on week_main_goals and their sub-Milestones')
     p = sub.add_parser('context', help='what is needed to work on a Node: Node, Milestone path, '
                                        'active dependencies, links, recent Log')
     p.add_argument('id')
@@ -2111,7 +2182,7 @@ COMMANDS = {
     'subtree': cmd_subtree, 'search': cmd_search, 'log': cmd_log, 'topics': cmd_topics,
     'nnls': cmd_nnls, 'nnl': cmd_nnl, 'changes': cmd_changes, 'propose': cmd_propose,
     'context': cmd_context, 'link': cmd_link, 'note': cmd_note, 'checkboxes': cmd_checkboxes,
-    'triage': cmd_triage,
+    'triage': cmd_triage, 'milestones': cmd_milestones,
 }
 NO_SCOPE_COMMANDS = {
     'disclosures': cmd_disclosures, 'stats': cmd_stats, 'proposals': cmd_proposals, 'show': cmd_show,

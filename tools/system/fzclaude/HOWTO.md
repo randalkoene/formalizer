@@ -95,6 +95,20 @@ Claude never creates the Gmail drafts and never sends anything. The steps
 Claude follows are in `tools/system/inbox-triage/README.md`, "What Claude does
 for 'draft my flagged replies'".
 
+## Weekly update: Milestones and Week Goals
+
+On Sunday evening, after that day's DayWiz (`fzupdate -u`), the weekly update
+in Node 20240603105017.1 runs. The Week Goals button flashes when it is due.
+
+1. You run `milestones -u`, on the Milestones page (`/cgi-bin/milestones-cgi.py`,
+   linked from the DayWiz Milestones line) or on the command line.
+2. You say *"update my week goals"*. Claude follows the `week-goals` skill:
+   `fzclaude milestones --week-goals` (it asks for a new run if the report is
+   stale), the newest All-Hands deck, and `fzclaude nnl week_main_goals`. It
+   then proposes list changes and 1-3 Nodes per Milestone to finish this week.
+3. You apply the proposal, do the Schedule pass, and close the Log chunk of
+   Node 20240603105017.1, which stops the flashing for a week.
+
 ## Keeping the context window manageable
 
 - **One chat per Node**, or per small cluster of closely related Nodes. When
