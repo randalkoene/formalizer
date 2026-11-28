@@ -2,9 +2,23 @@
 # fzbackup-mirror-to-github.sh
 # Randal A. Koene, 20210526
 #
-# A convenience script to git push database backups to Github.
+# The backup behind the web backup buttons (DayWiz, Milestones page), started
+# by fzbackup-from-web-cgi.py through fzserverpq (CGIbg_run_as_user), so that
+# it runs as the Formalizer user. It also works from a terminal.
 #
-# Note: At present, this script may only work when run as user randalk.
+#   1. Daily operations (fzdaily.sh; at most once per day).
+#   2. Fresh database backup (fzbackup), unless step 1 just made one.
+#   3. Commit and push ~/.formalizer to GitHub.
+#   4. Encrypted off-site copy of ~/.formalizer/archive (restic).
+#   5. Summary.
+#
+# For the web page, it prints a line "=== STEP n/5 HH:MM:SS <name>" at the
+# start of each step and ends with "RESULT: OK", "RESULT: FAILED in step(s) ..."
+# or (when stopped by fzbackup-stop.sh) "RESULT: STOPPED in step n". Its PID is
+# in $pidfile while it runs. A failed step does not stop the later steps.
+#
+# Usage: fzbackup-mirror-to-github.sh [-S <signalfile>]
+#   -S  write a time stamp to <signalfile> when done (also when stopped).
 
 now_timestamp=`date +%Y%m%d%H%M%S`
 echo "$now_timestamp" > /dev/shm/fzbackup-mirror-to-github.launched
@@ -14,53 +28,93 @@ if [ "$1" = "-S" ]; then
 	signalfile="$2"
 fi
 
-echo "==================================================="
-echo "Pushing database backups and DayWiz JSON to GitHub."
-echo "==================================================="
-echo ""
-echo "Note: Your username for this Github account is 'koenera'."
-echo ""
+webdata=/var/www/webdata/formalizer
+pidfile=$webdata/fzbackup-web.pid
+dbdir=$HOME/.formalizer/archive/postgres
+numsteps=5
+step=0
+stepname=""
+failed=""
 
-# echo "JUST TESTING!"
-# if [ "$signalfile" != "" ]; then
-# 	now_timestamp=`date +%Y%m%d%H%M%S`
-# 	printf $now_timestamp > $signalfile
-# fi
-# exit 0
+# Show Python output (e.g. the off-site step) as it happens, not only at the end.
+export PYTHONUNBUFFERED=1
 
-todaydate=`date +%F`
-Ymddate=`date +%Y%m%d`
+echo "$$ $now_timestamp" > $pidfile 2>/dev/null
 
-# 20241028 RK - The DayWiz data is now stored within the database,
-# so the following steps are now commented out.
-# daywizjsonpath="$HOME/.formalizer/archive/daywiz_data-$Ymddate.json"
-# cp /var/www/webdata/formalizer/.daywiz_data.json $daywizjsonpath
+signal_done() {
+	rm -f $pidfile
+	if [ "$signalfile" != "" ]; then
+		printf `date +%Y%m%d%H%M%S` > $signalfile
+	fi
+}
 
-# echo "Copied DayWiz JSON data to $daywizjsonpath."
-# echo ""
+on_stop() {
+	echo ""
+	echo "RESULT: STOPPED in step $step ($stepname) at `date +%H:%M:%S`."
+	signal_done
+	exit 143
+}
+trap on_stop TERM INT
 
+start_step() {
+	step=$1
+	stepname="$2"
+	echo ""
+	echo "=== STEP $step/$numsteps `date +%H:%M:%S` $stepname"
+}
+
+# check_step <exit code>: note a failed step.
+check_step() {
+	if [ "$1" != "0" ]; then
+		echo "FAILED: step $step ($stepname), exit code $1."
+		failed="$failed $step"
+	fi
+}
+
+newest_db_backup() {
+	ls -1 $dbdir 2>/dev/null | sort | tail -1
+}
+
+echo "Formalizer backup started at `date '+%Y-%m-%d %H:%M:%S'`."
+
+start_step 1 "Daily operations (at most once per day)"
+before=$(newest_db_backup)
 fzdaily.sh
+check_step $?
+echo "Daily operations checked."
 
-echo "Checked conditional running of daily ops to prepare a backup."
-echo ""
+start_step 2 "Fresh database backup"
+after=$(newest_db_backup)
+if [ "$after" != "$before" ]; then
+	echo "The daily operations just made one: $after"
+else
+	fzbackup
+	check_step $?
+	echo "Newest database backup: $(newest_db_backup)"
+fi
 
+start_step 3 "Commit and push ~/.formalizer to GitHub"
 cd $HOME/.formalizer
 git add .
-git commit -m "Update for $todaydate."
-
-git push
-
-echo "Formalizer database backups mirrored to GitHub."
-echo ""
+if git diff --cached --quiet; then
+	echo "Nothing new to commit."
+else
+	git commit -q -m "Update for `date +%F`."
+	check_step $?
+fi
+git push 2>&1
+check_step $?
 
 # Encrypted off-site copy of ~/.formalizer/archive (restic). Old snapshots are
 # thinned out by the daily cron run, so --no-forget keeps this button fast.
 # Old local backups are thinned out daily by fzbackup-prune.py (cron).
+start_step 4 "Encrypted off-site copy (restic)"
 fzbackup-offsite.py --no-forget
-echo ""
+check_step $?
 
-num_daywiz=$(ls $HOME/.formalizer/archive/daywiz_data-* | wc -l)
-num_db=$(ls $HOME/.formalizer/archive/postgres | wc -l)
+start_step 5 "Summary"
+num_daywiz=$(ls $HOME/.formalizer/archive/daywiz_data-* 2>/dev/null | wc -l)
+num_db=$(ls $dbdir | wc -l)
 
 echo "There are $num_daywiz DayWiz JSON data backup files."
 echo "There are $num_db Formalizer database backup files."
@@ -68,15 +122,19 @@ echo ""
 
 echo "List of Database backup files:"
 echo "-----------------------------"
-ls $HOME/.formalizer/archive/postgres
+ls $dbdir
 
 echo ""
 echo "List of DayWiz JSON data backup files:"
 echo "-------------------------------------"
 cd $HOME/.formalizer/archive
-ls daywiz_data-*
+ls daywiz_data-* 2>/dev/null
 
-if [ "$signalfile" != "" ]; then
-	now_timestamp=`date +%Y%m%d%H%M%S`
-	printf $now_timestamp > $signalfile
+echo ""
+if [ "$failed" = "" ]; then
+	echo "RESULT: OK at `date +%H:%M:%S`."
+else
+	echo "RESULT: FAILED in step(s)$failed."
 fi
+
+signal_done

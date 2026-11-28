@@ -64,6 +64,7 @@ EXECUTABLES += $(TOOLSPATH)/conversion/graph2dil/graph2dil-integrity.py
 EXECUTABLES =
 EXECUTABLES += $(COREPATH)/fzbackup/fzbackup.py
 EXECUTABLES += $(COREPATH)/fzbackup/fzbackup-mirror-to-github.sh
+EXECUTABLES += $(COREPATH)/fzbackup/fzbackup-stop.sh
 EXECUTABLES += $(COREPATH)/fzbackup/fzbackup-from-web-cgi.py
 EXECUTABLES += $(COREPATH)/fzbackup/backup-environment.py
 EXECUTABLES += $(COREPATH)/fzbackup/fzbackup-verify.py

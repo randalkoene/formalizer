@@ -15,10 +15,40 @@ the Graph, Log, Named Nodes Lists, and such.
 
 4. The background process writes its output to a known file.
 
-5. The original CGI script waited around for that file to appear, possibly even writing
-   content to the new HTML page as it works.
+5. The CGI script waits (up to 15 seconds) until the backup has started, i.e. until
+   `fzbackup-mirror-to-github.sh` has written its PID file
+   (`/var/www/webdata/formalizer/fzbackup-web.pid`), and returns the progress page.
 
-6. The output of the backup process appears on the new HTML page.
+6. The progress page reads the output file (`/formalizer/data/fzbackup-mirror-to-github.out`)
+   every second and shows it live, ticks off the five steps (daily operations, fresh
+   database backup, commit and push `~/.formalizer`, encrypted off-site copy, summary),
+   shows the elapsed time, and ends with the script's last line: `RESULT: OK`,
+   `RESULT: FAILED in step(s) ...` (a failed step does not stop the later ones) or
+   `RESULT: STOPPED in step n`. There is no time limit.
+
+7. If no new output appears for 2 minutes, the page says which step is in progress and
+   offers **Keep waiting** or **Stop backup**. Stop (also always available as a button)
+   runs `fzbackup-stop.sh` through fzserverpq in the same way. It stops only the backup
+   script and the processes it started (deepest first), removes an interrupted database
+   dump (`.partial-...`), and, if the daily operations were interrupted, removes
+   `~/.formalizer/fzdaily.stamp` so that the next cron run of `fzdaily.sh` does them again.
+   The page also notices when the backup is no longer running but gave no result.
+
+Pressing the button while a backup is running shows that backup's progress instead of
+starting a second one. `fzbackup-from-web-cgi.py?action=watch` shows the last backup again.
+
+Both `fzbackup-mirror-to-github.sh` and `fzbackup-stop.sh` must be listed in
+`predefined_CGIbg` in the fzserverpq configuration.
+
+**Fresh database backup.** The daily operations (`fzdaily.sh`) run at most once per day.
+Cron calls `fzdaily.sh` at three times of day only because the laptop may be asleep at
+some of them; the once-per-day stamp makes sure there is one daily backup. A backup you
+request yourself should be from that moment, so the web backup makes its own database
+dump (step 2) whenever step 1 did not just make one.
+
+**Interrupted dumps.** `fzbackup` writes the dump under a hidden temporary name
+(`.partial-formalizer-postgres-backup-...gz`) and renames it only when `pg_dump` and
+`gzip` both succeeded, so an interrupted or failed dump never looks like a backup.
 
 ## `backup-environment.py` - Backup the whole account
 
