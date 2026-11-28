@@ -1440,6 +1440,13 @@ def validate_proposal(prop: dict, vis: dict, cfg: dict) -> list:
             elif fd.get('-M') == 'edges':
                 if '-S' not in fd or '-D' not in fd or '-T' in fd:
                     err('new edges need -S and -D (and no -T)')
+                else:
+                    # fzgraph pairs the lists: edge k goes from -S entry k to -D entry k.
+                    n_sup = len([s for s in fd['-S'].split(',') if s.strip()])
+                    n_dep = len([s for s in fd['-D'].split(',') if s.strip()])
+                    if n_sup != n_dep:
+                        err(f'-S has {n_sup} Node(s) and -D has {n_dep}; fzgraph -M edges pairs them '
+                            'one to one, so repeat the superior once per dependency (or the reverse)')
                 for s in fd.get('-S', '').split(',') + fd.get('-D', '').split(','):
                     if s:
                         check_ref(s.strip(), 'edge Node')

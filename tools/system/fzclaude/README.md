@@ -405,7 +405,9 @@ fzgraph's `New Node:` output when the proposal is applied.
 Allowed steps:
 
 - `fzgraph -M node` (requires `-S` and `-T`, no `-q`)
-- `fzgraph -M edges`
+- `fzgraph -M edges` (`-S` and `-D` with the same number of Nodes: edge k
+  goes from the k-th superior to the k-th dependency, so one superior with
+  three dependencies is written `-S A,A,A -D x,y,z`)
 - `fzgraph -C` with completion, required, targetdate, skip, topics, or
   superiors/dependencies add/remove requests, or adding a Node to or removing
   it from a Named Node List (`/fz/graph/namedlists/<name>?add=<id>` or
