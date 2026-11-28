@@ -70,6 +70,7 @@ excerpt_size = form.getvalue('excerpt_size')
 countby = form.getvalue('countby')
 
 draggable = form.getvalue('draggable')
+suggest = form.getvalue('suggest')
 
 def append_to_str(strval: str) -> str:
     parval = eval(strval)
@@ -321,6 +322,64 @@ TDUPDATEBUTTON='''
 &rarr; Drag up and down within Node description column, then click "Apply TD Updates" to update target date order.
 '''
 
+# Suggested order (utdorder), used with draggable=on&suggest=on. The rows are shown in the
+# suggested order and receive the existing target dates in that order (the set of target dates
+# stays the same); rows with a new target date are marked as modified, so Apply TD Updates
+# works as after dragging. See tools/system/utdorder/README.md.
+SUGGESTNOTE='''
+<p><b>Suggested order.</b> Rows with a new target date are shown in red; under each description:
+its old position and why it moved. Drag to adjust, then Apply TD Updates. (Rules: urgent for a
+fixed or exact superior due within 14 days; a team member as dependency; priority hints; the rest
+as before; and always after its own dependencies.)</p>
+'''
+
+SUGGESTJS='''<script>
+(function() {
+  const order = %s;
+  const table = document.getElementById("nodedata");
+  const tbody = table.tBodies[0];
+  const rows = Array.from(tbody.rows);
+  const byId = {};
+  rows.forEach(r => { byId[r.id] = r; });
+  const tds = rows.map(r => r.cells[3].textContent.trim()).sort();
+  let k = 0;
+  order.forEach(o => {
+    const row = byId[o.id];
+    if (!row) return;
+    tbody.appendChild(row);
+    const newtd = tds[k];
+    if (row.cells[3].textContent.trim() !== newtd) {
+      row.cells[3].textContent = newtd;
+      row.cells[3].classList.add("high_req");
+      row.dataset.modifiedTd = true;
+    }
+    const note = document.createElement("div");
+    note.style.fontSize = "smaller";
+    note.textContent = "was #" + o.from + (o.reason ? " \u2014 " + o.reason : "");
+    row.cells[7].appendChild(note);
+    k++;
+  });
+})();
+</script>
+'''
+
+
+def suggested_order_json() -> str:
+    """The suggested order as a JSON list, or '[]' if utdorder fails."""
+    try:
+        p = Popen(f"./utdorder -q -j -E STDOUT -L '{searchresultsNNL}'", shell=True, stdout=PIPE,
+                  close_fds=True, universal_newlines=True)
+        out, _ = p.communicate()
+        start, end = out.find('['), out.rfind(']')
+        if start < 0 or end < start:
+            print(f'<!-- utdorder output: {out} -->')
+            return '[]'
+        return out[start:end+1]
+    except Exception as ex:
+        print(f'<!-- utdorder failed: {ex} -->')
+        return '[]'
+
+
 def render_search_results():
     print(graphsearch_results_head)
 
@@ -343,6 +402,8 @@ def render_search_results():
     print('<!-- Render search results Named Node List -->')
     if draggable:
         print(TDUPDATEBUTTON)
+        if suggest:
+            print(SUGGESTNOTE)
     print(NNLFORMHEAD)
     print('<table id="nodedata" class="blueTable"><tbody>')
     # *** This next command needs to be able to adjust to btf_nnl
@@ -357,6 +418,8 @@ def render_search_results():
 
     if draggable:
         print(DRAGGABLEJS)
+        if suggest:
+            print(SUGGESTJS % suggested_order_json())
 
     print(graphsearch_results_tail)
 

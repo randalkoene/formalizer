@@ -50,6 +50,7 @@ TOOLSCOMPDIRS += $(TOOLSPATH)/interface/nodeboard
 TOOLSCOMPDIRS += $(TOOLSPATH)/interface/fzvismilestones
 TOOLSCOMPDIRS += $(TOOLSPATH)/system/schedule
 TOOLSCOMPDIRS += $(TOOLSPATH)/system/milestones
+TOOLSCOMPDIRS += $(TOOLSPATH)/system/utdorder
 
 COMPILABLES = $(LIBCOMPDIRS) $(CORECOMPDIRS) $(TOOLSCOMPDIRS)
 # +----- end  : Select Formalizer compilables -----+
@@ -173,6 +174,7 @@ EXECUTABLES += $(TOOLSPATH)/system/replicate/database-schemas.py
 EXECUTABLES += $(TOOLSPATH)/system/top/index-term.sh
 EXECUTABLES += $(TOOLSPATH)/system/schedule/schedule
 EXECUTABLES += $(TOOLSPATH)/system/milestones/milestones
+EXECUTABLES += $(TOOLSPATH)/system/utdorder/utdorder
 
 # configuration files needed by local scripts
 LOCALCONFIG =
@@ -222,6 +224,7 @@ SYMBIN += $(TOOLSPATH)/interface/fzvismilestones/fzvismilestones
 SYMBIN += $(TOOLSPATH)/system/schedule/schedule.py
 SYMBIN += $(TOOLSPATH)/system/schedule/schedule
 SYMBIN += $(TOOLSPATH)/system/milestones/milestones
+SYMBIN += $(TOOLSPATH)/system/utdorder/utdorder
 #SYMBIN += $(TOOLSPATH)/system/metrics/sysmet-extract/categories_a2c.json
 #SYMBIN += $(TOOLSPATH)/system/metrics/sysmet-extract/categories_main2023.json
 SYMBIN += $(COREPATH)/fzguide.system/fzguide.system
