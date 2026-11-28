@@ -192,7 +192,44 @@ font-weight: 700;
 table.secondcolfixedw tr:hover td {
 background-color: var(--tr-hover);
 }
+/* Flashing buttons for overdue indicators, as on the Log page. */
+@keyframes warning-flash {
+  0% { background-color: #ff0000; color: white; }
+  50% { background-color: #8b0000; color: #cccccc; }
+  100% { background-color: #ff0000; color: white; }
+}
+.flashing {
+  animation: warning-flash 0.8s infinite;
+  border: 2px solid white;
+  box-shadow: 0 0 10px rgba(255, 0, 0, 0.8);
+}
 </style>
+<script>
+// Flash the Weekly Goals button (id WeekGoals, in the wiztable) when the weekly
+// update is overdue. The state comes from indicators.json, as on the Log page:
+// 'indicators.py -W' clears it when a Log chunk of Node 20240603105017.1 closes,
+// and the hourly 'indicators -T' sets it after 7 days.
+async function daywizCheckIndicators() {
+  try {
+    const response = await fetch('/formalizer/indicators.json', { cache: 'no-store' });
+    if (!response.ok) return;
+    const data = await response.json();
+    const btn = document.getElementById('WeekGoals');
+    if (!btn) return;
+    if (data['WeekGoals_Overdue'] && data['WeekGoals_Overdue']['state']) {
+      btn.classList.add('flashing');
+    } else {
+      btn.classList.remove('flashing');
+    }
+  } catch (error) {
+    console.error('Indicators check failed:', error);
+  }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  daywizCheckIndicators();
+  setInterval(daywizCheckIndicators, 60000);
+});
+</script>
 '''
 DAYPAGE_TABLES_FRAME='''<table class="col_right_separated">
 <tr><th>Wizard Record</th><th>Additional Day Records</th></tr>
