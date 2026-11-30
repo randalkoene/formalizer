@@ -43,6 +43,9 @@ Main modes:
 <li><code>update=both</code>: Update both repeating and variable/unspecified target date Nodes.
 <li><code>update=passedfixed</code>: Prepare an NNL with passed fixed/exact target date Nodes for conversion.
 <li><code>update=convert_passedfixed</code>: Convert Nodes in passed_fixed NNL to variable target date Nodes.
+<li><code>update=apply_passedfixed</code>: Apply new target dates chosen for Nodes in the passed_fixed list (posted as <code>td_NODEID</code>
+in <code>YYYY-mm-ddTHH:MM</code> format, with the old target date in <code>orig_NODEID</code>) for the Nodes whose <code>apply_NODEID</code>
+checkbox is checked, then show the remaining list.
 </ul>
 </p>
 
@@ -107,6 +110,14 @@ emulated time. This NNL is used for inspection and manual updates as well as aut
 A link to call this NNL preparation mode is in the DayWiz page.
 </p>
 
+<p>
+Each Node in the list has a checkbox (checked by default) and a date&time picker. The picker is preset to a proposed
+new target date: the Node's own time of day, today, or tomorrow if that time of day has already passed (according to the
+current or emulated time). Change the dates that should be different, uncheck Nodes that should not be updated, then
+click <b>Apply</b> once to save the dates of all checked Nodes (mode <code>update=apply_passedfixed</code>). The list
+is then made again, so it shows only the Nodes that are still passed.
+</p>
+
 '''
 
 # Import modules for CGI handling 
@@ -114,7 +125,7 @@ try:
     import cgitb; cgitb.enable()
 except:
     pass
-import sys, cgi, os
+import sys, cgi, os, re
 sys.stderr = sys.stdout
 from time import strftime
 import traceback
@@ -171,7 +182,7 @@ pagetail = '''<hr>
 </html>
 '''
 
-show_passedfixed_steps = """<p>Manually update Nodes that should not be converted</p>
+show_passedfixed_steps = """<p>Manually update Nodes that should not be converted (check them, adjust the proposed dates above and click <b>Apply</b>, or use their Edit pages).</p>
 <p>To see the list of Nodes in a separate page: <a href="/cgi-bin/fzgraphhtml-cgi.py?srclist=passed_fixed">passed_fixed NNL</a></p>
 <p><b>Reload</b> to see how many remain.</p>
 <p><a href="/cgi-bin/fzupdate-cgi.py?update=convert_passedfixed">Update the rest</a>.</p>
@@ -246,7 +257,8 @@ def make_filter_passed_fixed():
 
 
 def generate_NNL_page():
-    thecmd = "./fzgraphhtml -q -e -L 'passed_fixed' -s targetdate -N all -o STDOUT -E STDOUT"
+    # The custom Node line template adds a date&time picker to each Node line.
+    thecmd = "./fzgraphhtml -q -e -L 'passed_fixed' -s targetdate -N all -T node=node_pars_in_list_tdedit_template -o STDOUT -E STDOUT"
     try_command_call(thecmd, use_map_style=False)
 
 filterstr = ''
@@ -297,15 +309,140 @@ def get_passed_fixed() ->int:
         return -2
     return num
 
+tdedit_apply_button = '<p><input type="submit" class="tdedit_apply" value="Apply"> <span class="tdedit_count"></span> <button type="button" class="tiny_button tdedit_all">check all</button> <button type="button" class="tiny_button tdedit_none">uncheck all</button></p>'
+
+# Presets each picker to a proposed new target date (the Node's time of day, today or tomorrow if that time
+# has passed), dims unchecked lines and keeps count. Changing a picker checks its line.
+# The page fills in TDEDIT_NOW with the current (or emulated) time in YYYYmmddHHMM format.
+tdedit_script = """<style>
+tr.tdedit_unchecked td { opacity: 0.5; }
+</style>
+<script>
+(function() {
+    const t_now = 'TDEDIT_NOW';
+    const pickers = Array.from(document.querySelectorAll('input.tdedit_picker'));
+    const checks = Array.from(document.querySelectorAll('input.tdedit_check'));
+    function pad(n) { return String(n).padStart(2,'0'); }
+    function propose(rawtd) {
+        if (!/^[0-9]{12}$/.test(rawtd) || !/^[0-9]{12}$/.test(t_now)) return '';
+        const hhmm = rawtd.slice(8,12);
+        let d = new Date(+t_now.slice(0,4), +t_now.slice(4,6)-1, +t_now.slice(6,8));
+        if (hhmm <= t_now.slice(8,12)) d.setDate(d.getDate()+1);
+        return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+hhmm.slice(0,2)+':'+hhmm.slice(2,4);
+    }
+    function show_count() {
+        let n = 0;
+        for (const c of checks) {
+            c.closest('tr').classList.toggle('tdedit_unchecked', !c.checked);
+            if (c.checked) n++;
+        }
+        const msg = n + ' of ' + checks.length + ' Nodes checked to update.';
+        document.querySelectorAll('.tdedit_count').forEach(s => { s.textContent = msg; });
+    }
+    for (const p of pickers) {
+        if (p.name === 'td_') { // not a Node line
+            p.closest('td').innerHTML = '';
+            continue;
+        }
+        p.value = propose(p.dataset.rawtd);
+        p.addEventListener('change', () => {
+            const c = p.closest('tr').querySelector('input.tdedit_check');
+            if (c) c.checked = true;
+            show_count();
+        });
+    }
+    for (let i = checks.length-1; i >= 0; i--) {
+        if (checks[i].name === 'apply_') { // not a Node line
+            checks[i].remove();
+            checks.splice(i,1);
+            continue;
+        }
+        checks[i].addEventListener('change', show_count);
+    }
+    document.querySelectorAll('.tdedit_all').forEach(b => b.addEventListener('click', () => { checks.forEach(c => { c.checked = true; }); show_count(); }));
+    document.querySelectorAll('.tdedit_none').forEach(b => b.addEventListener('click', () => { checks.forEach(c => { c.checked = false; }); show_count(); }));
+    show_count();
+})();
+</script>
+"""
+
 # This is based on the process carred out in fztask.py:update_passed_fixed().
 def prepare_convert_passed_fixed():
     get_server_address('.')
     num = get_passed_fixed()
     print(f"<p>Number of passed Fixed or Exact Target Date Nodes: {num}</p>")
+    print('<form method="post" action="/cgi-bin/fzupdate-cgi.py">')
+    print('<input type="hidden" name="update" value="apply_passedfixed">')
+    if T_emulate and re.match(r'^[0-9]{12}$', T_emulate):
+        print(f'<input type="hidden" name="T_emulate" value="{T_emulate}">')
+    print(tdedit_apply_button)
     print('<table class="blueTable"><tbody>\n')
     generate_NNL_page()
     print('</tbody></table>\n')
+    print(tdedit_apply_button)
+    print('</form>')
+    t_now = T_emulate if (T_emulate and re.match(r'^[0-9]{12}$', T_emulate)) else strftime('%Y%m%d%H%M')
+    print(tdedit_script.replace('TDEDIT_NOW', t_now))
     print(show_passedfixed_steps)
+
+node_id_pattern = re.compile(r'^[0-9]{14}\.[0-9]{1,4}$')
+datetime_local_pattern = re.compile(r'^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})')
+
+def datetime_local_to_YmdHM(dtstr) ->str:
+    if not dtstr:
+        return ''
+    m = datetime_local_pattern.match(dtstr)
+    if not m:
+        return ''
+    return ''.join(m.groups())
+
+def get_chosen_targetdates() ->list:
+    changes = []
+    for key in form.keys():
+        if not key.startswith('td_'):
+            continue
+        node_id = key[3:]
+        if not node_id_pattern.match(node_id):
+            continue
+        if not form.getvalue('apply_'+node_id): # unchecked
+            continue
+        newtd = datetime_local_to_YmdHM(form.getvalue(key))
+        if not newtd:
+            continue
+        if newtd == form.getvalue('orig_'+node_id):
+            continue
+        changes.append( (node_id, newtd) )
+    return sorted(changes)
+
+def apply_passed_fixed_dates():
+    changes = get_chosen_targetdates()
+    if len(changes) == 0:
+        print('<p><b>No target dates were changed (no checked Nodes with a new date).</b></p>')
+    else:
+        num_ok = 0
+        print('<table class="blueTable"><tbody>')
+        print('<tr><th>Node</th><th>New target date</th><th>Result</th></tr>')
+        for node_id, newtd in changes:
+            # Arguments are passed as a list (no shell), and both were checked against strict patterns.
+            try:
+                p = Popen(['./fzedit', '-q', '-E', 'STDOUT', '-M', node_id, '-t', newtd], stdout=PIPE, stderr=PIPE, close_fds=True, universal_newlines=True)
+                child_output, child_error = p.communicate()
+                exit_code = p.returncode
+            except Exception as ex:
+                child_output, child_error, exit_code = '', str(ex), -1
+            if exit_code == 0:
+                num_ok += 1
+                result = '<span class="success">updated</span>'
+            else:
+                result = f'<span class="fail">failed (exit code {exit_code})</span><pre>{child_output}{child_error}</pre>'
+            print(f'<tr><td><a href="/cgi-bin/fzgraphhtml-cgi.py?edit={node_id}" target="_blank">{node_id}</a></td><td>{newtd}</td><td>{result}</td></tr>')
+        print('</tbody></table>')
+        if num_ok == len(changes):
+            print(f'<p class="success"><b>Updated the target dates of {num_ok} Nodes.</b></p>')
+        else:
+            print(f'<p class="fail"><b>Updated the target dates of {num_ok} of {len(changes)} Nodes.</b></p>')
+    print('<hr>\n<h3>Remaining passed Fixed or Exact Target Date Nodes</h3>')
+    prepare_convert_passed_fixed()
 
 def convert_passed_fixed():
     get_server_address('.')
@@ -392,6 +529,10 @@ if __name__ == '__main__':
     if (update=='convert_passedfixed'):
         convert_passed_fixed()
         thecmd="convert_passedfixed"
+
+    if (update=='apply_passedfixed'):
+        apply_passed_fixed_dates()
+        thecmd="apply_passedfixed"
 
     if (len(thecmd)==0):
         print('<p><b>Unrecognized update request.</b></p>')
