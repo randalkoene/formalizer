@@ -16,6 +16,13 @@
 <button class="button button1" onclick="window.open('/cgi-bin/fzgraphsearch-cgi.py?today=on','_blank');">Nodes created today</button>
 </p>
 
+<form action="/cgi-bin/fzlink.py" method="get" onsubmit="const f = this.elements['id']; f.value = f.value.trim(); return f.value !== '';">
+<p>
+Go to Node (or Log chunk / Log entry) by ID: <input type="text" name="id" size="20" placeholder="20261128151446.1"> <input type="submit" value="Show" />
+</p>
+</form>
+<hr>
+
 <form action="/cgi-bin/fzgraphsearch-cgi.py" method="post">
 <p>
 Verbose: <input type="checkbox" name="verbose">
