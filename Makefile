@@ -344,6 +344,7 @@ WEBINTERFACES += $(TOOLSPATH)/system/doc/carboncopies-today.html
 WEBINTERFACES += $(TOOLSPATH)/system/doc/gemini.html
 WEBINTERFACES += $(TOOLSPATH)/system/doc/tips.html
 WEBINTERFACES += $(TOOLSPATH)/system/doc/setup-and-replicate.html
+WEBINTERFACES += $(TOOLSPATH)/system/doc/nodes-schedule-help.html
 WEBINTERFACES += $(TOOLSPATH)/system/earlywiz/earlywiz.html
 WEBINTERFACES += $(TOOLSPATH)/system/latewiz/latewiz.html
 WEBINTERFACES += $(TOOLSPATH)/system/latewiz/templates/prep-morning-exercise.html

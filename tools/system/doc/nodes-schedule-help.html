@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<HTML>
+
+<HEAD>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="/favicon-nodes-32x32.png">
+<link rel="stylesheet" href="/fz.css">
+<link rel="stylesheet" href="/fzuistate.css">
+
+<TITLE>Nodes Schedule Help</TITLE>
+<style>
+body { max-width: 60em; }
+td, th { vertical-align: top; padding: 0.3em 0.6em; }
+th { text-align: left; }
+code { white-space: nowrap; }
+</style>
+</HEAD>
+<BODY>
+<script type="module" src="/fzuistate.js"></script>
+
+<h1>Nodes Schedule: Update Schedule help</h1>
+
+<p>
+This page explains what the <b>Update Schedule</b> form at the top of the
+<a href="/cgi-bin/fzgraphhtml-cgi.py">Nodes Schedule</a> page does, box by box, and the rules that
+<code>fzupdate</code> follows when it gives Nodes new target dates. It describes the code as of
+2026-11-30 (<code>core/fzupdate/fzupdate.cpp</code>, <code>epsmap.cpp</code>,
+<code>fzupdate-cgi.py</code>) and the settings in <code>~/.formalizer/config/fzupdate/config.json</code>.
+</p>
+
+<p>
+Other references: the <a href="/cgi-bin/fzupdate-cgi.py?help=true">fzupdate-cgi.py API help</a>,
+<code>core/fzupdate/README.md</code> (command-line options and config) and
+<code>core/doc/schedule-updating.md</code> (design notes and internals).
+</p>
+
+<h2>Contents</h2>
+<ol>
+<li><a href="#types">Target date types</a></li>
+<li><a href="#what">What a click on Update Schedule runs</a></li>
+<li><a href="#repeating">The repeating update</a></li>
+<li><a href="#variable">The variable update: placement rules</a></li>
+<li><a href="#eod">End-of-day alignment</a></li>
+<li><a href="#fields">Every box in the form</a></li>
+<li><a href="#results">Seeing what changed</a></li>
+<li><a href="#related">Related actions</a></li>
+</ol>
+
+<h2 id="types">1. Target date types</h2>
+
+<table>
+<tr><th>Type</th><th>Meaning</th><th>Changed by Update Schedule?</th></tr>
+<tr><td><b>Exact</b> (ETD)</td><td>An appointment: the work happens right before that exact time.</td>
+<td>Only if it repeats (moved to its next instance once passed).</td></tr>
+<tr><td><b>Fixed</b> (FTD)</td><td>Must be done by that date.</td>
+<td>Only if it repeats. Passed non-repeating fixed Nodes are handled separately (<a href="#related">passed_fixed</a>).</td></tr>
+<tr><td><b>Variable</b> (VTD)</td><td>Aim to finish by that date, but the date may move.</td>
+<td>Only when its date has passed (see <a href="#variable">rules</a>).</td></tr>
+<tr><td><b>Inherit</b> (ITD)</td><td>Takes its target date from a superior Node.</td>
+<td>Placed along with the VTD Nodes when the origin is fixed.</td></tr>
+<tr><td><b>Unspecified</b> (UTD)</td><td>No real deadline. The target date is only a sort order: a to-do stack.</td>
+<td>Yes. Re-placed into free time, keeping their order.</td></tr>
+</table>
+
+<h2 id="what">2. What a click on Update Schedule runs</h2>
+
+<p>The form calls <code>/cgi-bin/fzupdate-cgi.py</code>, which runs the <code>fzupdate</code> program:</p>
+
+<table>
+<tr><th>Radio button</th><th>Command</th></tr>
+<tr><td><b>repeating</b></td><td><code>fzupdate -r</code> (see <a href="#repeating">3</a>)</td></tr>
+<tr><td><b>variable</b></td><td><code>fzupdate -u</code> plus options (see <a href="#variable">4</a>)</td></tr>
+<tr><td><b>both</b> (default)</td><td>First <code>fzupdate -r</code>, then <code>fzupdate -u</code>.</td></tr>
+</table>
+
+<p>
+With the default boxes (<b>both</b>, <b>Full update</b> checked) the variable step is
+<code>fzupdate -u -T full</code>. The repeating step only uses the <b>Emulate time</b> and
+<b>verbose</b> boxes; all other boxes affect only the variable step.
+</p>
+
+<h2 id="repeating">3. The repeating update</h2>
+
+<ul>
+<li>Applies to incomplete Nodes that <b>repeat</b> and whose target date is at or before now
+(or the emulated time).</li>
+<li>Each such Node is advanced one repeat at a time until its target date is after now. So a daily Node
+that was missed for three days jumps to its next upcoming instance; the missed instances are skipped.</li>
+<li>A repeat <b>span</b> (limited number of repeats) is counted down. When it runs out, the Node stops repeating.</li>
+<li><b>Yearly</b> repeating Nodes are <b>not</b> advanced by this update.</li>
+<li>Changed Nodes go into the NNL <code>repeating_updated</code>.</li>
+</ul>
+
+<h2 id="variable">4. The variable update: placement rules</h2>
+
+<p>
+<code>fzupdate -u</code> builds a <b>map</b> of 5-minute time slots, starting at now (or the emulated
+time). Each Node needs a number of slots, worked out from its remaining required time
+(rounded to 20-minute chunks). Nodes are placed into the map in this order; each step can only use
+the slots that earlier steps left free:
+</p>
+
+<ol>
+<li><b>Exact</b> target date Nodes: the slots right before their target date. Overlaps are reported.</li>
+<li><b>Fixed</b> target date Nodes: the nearest free slots before their target date.</li>
+<li>The placer chain, set by <code>chain</code> in the config (currently <code>VTD;BTF;UTD</code>):
+  <ol type="a">
+  <li><b>VTD</b>: variable target date Nodes (and Nodes inheriting from a fixed Node), in two passes:
+    <ol type="i">
+    <li><b>Date not yet passed:</b> treated exactly like fixed Nodes. Time is reserved just before
+    their own target date, and <b>their target date is not changed</b>.</li>
+    <li><b>Date passed</b> (at or before now or the emulated time): taken in their current target date
+    order. Nodes that share the same target date form a group (an "EPS group") and are moved together.
+    Each group gets the <b>earliest free slots</b> left after everything above. The group's new
+    target date is the end of its last slot, then moved to the
+    <a href="#eod">end of that day</a>.</li>
+    </ol>
+  </li>
+  <li><b>BTF</b> (Boolean Tag Flag categories): unspecified target date Nodes that sit in the dependency
+  subtrees of the Nodes in the NNL <code>threads</code> and carry a category (WORK, SELFWORK) are placed
+  only on the weekdays given for that category in <b>Category days</b>, and only within the first
+  14 days of the map. Once a category reaches past 14 days, its remaining Nodes are left for the UTD step.</li>
+  <li><b>UTD</b>: all other unspecified target date Nodes, in their current order, each in the
+  earliest free slots. Each gets its own target date, so their order is kept.</li>
+  </ol>
+</li>
+<li>The new target dates are sent to <code>fzserverpq</code> as one batch.</li>
+</ol>
+
+<h3>Which new dates are actually written</h3>
+
+<ul>
+<li><b>Variable</b> Nodes: only when the new date is <b>later</b> than the current one
+(config <code>update_to_earlier_allowed</code> is <code>false</code>). So variable Nodes that are
+not yet passed never move, neither earlier nor later. Passed ones always move forward.</li>
+<li><b>Unspecified</b> Nodes: updated to their placed date, keeping their order
+(config <code>UTD_is_priority_queue</code> is <code>true</code>).</li>
+<li>A Node or group that does <b>not fit</b> in the map is marked "insufficient" and keeps its old date.
+In a <b>Full update</b>, unspecified Nodes that do not fit within the 120-day cap get dates
+beyond the map, one day apart, keeping their order ("tail-packing").</li>
+<li>Nodes that need no time (required time 0) are not placed or changed.</li>
+</ul>
+
+<p>
+<b>In short:</b> passed variable Nodes are moved forward to the first free time after the exact and
+fixed commitments and the not-yet-passed variable Nodes, keeping their order and groups, and
+end-of-day aligned. They get time <i>before</i> unspecified Nodes do. Variable Nodes with a future
+date stay as they are.
+</p>
+
+<h3>How far ahead the map reaches</h3>
+
+<ul>
+<li><b>Full update</b> (checked by default, <code>-T full</code>): the map is made just large enough to
+hold all the Nodes that need placing (plus a safety margin, <b>Overhead multiplier</b>), up to the
+<b>Full map days</b> cap (config <code>full_map_days_max</code>, currently 120 days). All passed variable Nodes and all
+unspecified Nodes are re-placed.</li>
+<li><b>Not full</b>: the map covers <b>Days to map</b> days (default 14), or up to <b>Up to T_max</b>
+if that is given. Nodes with target dates after that limit are left alone.</li>
+</ul>
+
+<h2 id="eod">5. End-of-day alignment</h2>
+
+<p>
+Unless <b>no EOD</b> is checked, a placed Node's new target date is not the exact end of its slots but
+the <b>end of that day</b>: the <code>dolater_endofday</code> time (config: 19:40, or the
+<b>EOD time</b> box). If the slots end after that time of day, the date becomes that time on the
+<b>next</b> day. When an earlier group or Node already has that date, the next one is set 2 minutes
+later (config <code>eps_group_offset_mins</code>), so that groups stay separate and in order. The
+<code>timezone_offset_hours</code> setting (managed through fztimezone) shifts this time of day.
+</p>
+
+<h2 id="fields">6. Every box in the form</h2>
+
+<table>
+<tr><th>Box</th><th>Passed as</th><th>Applies to</th><th>What it does</th></tr>
+
+<tr><td><b>Update Schedule</b></td><td></td><td></td>
+<td>Runs the update with the settings below and shows the output in a new page.</td></tr>
+
+<tr><td><b>repeating / variable / both</b></td><td><code>update=</code></td><td></td>
+<td>Which update to run. See <a href="#what">2</a>. Default: <b>both</b>.</td></tr>
+
+<tr><td><b>verbose</b></td><td><code>-V</code></td><td>both</td>
+<td>Prints details: the placement steps and every proposed date change (old date, new date).
+Needed for <b>show maps</b> to show anything.</td></tr>
+
+<tr><td><b>show maps</b></td><td><code>-M 30</code></td><td>variable</td>
+<td>Prints the slot map (first 30 days) after each placement step, and the BTF results.
+Only shown when <b>verbose</b> is also checked.</td></tr>
+
+<tr><td><b>dry-run</b></td><td><code>-d</code></td><td>variable</td>
+<td>Works out the new dates but does not change the Graph. Combine with <b>verbose</b> to see what
+would change.</td></tr>
+
+<tr><td><b>no EOD</b></td><td><code>-e</code></td><td>variable</td>
+<td>Turns off <a href="#eod">end-of-day alignment</a>: new target dates are the exact end of the
+placed slots.</td></tr>
+
+<tr><td><b>Full update</b></td><td><code>-T full</code></td><td>variable</td>
+<td>Re-places all passed variable Nodes and all unspecified Nodes, with a map sized to fit them.
+Checked by default. When checked, <b>Up to T_max</b> and <b>Days to map</b> are ignored.</td></tr>
+
+<tr><td><b>Category days</b></td><td><code>-B</code></td><td>variable</td>
+<td>Which weekdays each BTF category may use, e.g. <code>WORK:MON,TUE,THU,SUN_SELFWORK:WED,SAT</code>.
+Hover to get a day-by-category grid, then <b>Apply</b>. The value is saved and shown again next time
+(<code>/var/www/webdata/formalizer/btf_days.txt</code>).</td></tr>
+
+<tr><td><b>EOD time</b></td><td><code>-Z HHMM</code></td><td>variable</td>
+<td>End-of-day time for this run, four digits, e.g. <code>2100</code>. Default: config
+<code>dolater_endofday</code> (19:40).</td></tr>
+
+<tr><td><b>Emulate time</b></td><td><code>-t YYYYmmddHHMM</code></td><td>both</td>
+<td>Do the update as if it were this time. "Passed" then means at or before this time, and the map
+starts here.</td></tr>
+
+<tr><td><b>Up to T_max</b></td><td><code>-T YYYYmmddHHMM</code></td><td>variable</td>
+<td>When <b>Full update</b> is unchecked: update up to and including this date.</td></tr>
+
+<tr><td><b>Days to map</b></td><td><code>-D NUM</code></td><td>variable</td>
+<td>When <b>Full update</b> is unchecked and no T_max is given: the number of days in the map.
+Default: config <code>map_days</code>, otherwise 14.</td></tr>
+
+<tr><td><b>Full map days</b></td><td><code>-F NUM</code></td><td>variable</td>
+<td>Cap on the map in a Full update. Unspecified Nodes that do not fit get dates beyond the map,
+one day apart, in order. Default: config <code>full_map_days_max</code> (120). 0 means no cap; then the
+update stops with an error if the schedule is so full that not everything fits.</td></tr>
+
+<tr><td><b>Overhead multiplier</b></td><td><code>-m NUM</code></td><td>variable</td>
+<td>Safety margin when sizing the Full update map: the map is made this many times larger than
+the time needed. Default: config <code>full_overhead_multiplier</code> (1.1). Values between 1.05 and
+1.2 are best; larger values only make the update slower.</td></tr>
+</table>
+
+<h2 id="results">7. Seeing what changed</h2>
+
+<ul>
+<li>Repeating update: NNL <a href="/cgi-bin/fzgraphhtml-cgi.py?srclist=repeating_updated">repeating_updated</a>.</li>
+<li>Variable update: NNL <a href="/cgi-bin/fzgraphhtml-cgi.py?srclist=batch_updated">batch_updated</a>.</li>
+<li>Before committing, use <b>dry-run</b> with <b>verbose</b> to read the list of proposed changes.</li>
+</ul>
+
+<h2 id="related">8. Related actions</h2>
+
+<ul>
+<li><b>Passed fixed Nodes</b> (non-repeating fixed or exact Nodes whose date has passed) are not
+moved by Update Schedule. The <a href="/cgi-bin/fzupdate-cgi.py?update=passedfixed">passed_fixed</a>
+page (also linked from the DayWiz) lists them with a checkbox and a proposed new date each, and
+one <b>Apply</b>. "Update the rest" there converts the remaining ones to variable target dates.</li>
+<li><b>Breaking an EPS group</b>: Nodes that share one variable target date move as a group. The
+link in a Node's Edit page gives them slightly different dates so that they are placed separately.</li>
+</ul>
+
+<hr>
+</BODY>
+</HTML>

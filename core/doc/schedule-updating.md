@@ -10,6 +10,11 @@ For a reference of `fzupdate`'s operation modes, command-line options, configura
 parameters, and how the legacy `pack_moveable`/`-P` mechanism relates to the newer
 `full_map_days_max` tail-packing, see [../fzupdate/README.md](../fzupdate/README.md).
 
+For a user-level explanation of every box in the Update Schedule form on the Nodes Schedule
+page, and the current rules for which target dates change (e.g. passed vs. not-passed VTD
+Nodes), see `tools/system/doc/nodes-schedule-help.html`, served at
+`/formalizer/nodes-schedule-help.html` and linked as "help" next to the form.
+
 # Programs used to auto-update the Schedule
 
 Updating the Schedule via a form link in an HTML page is done by calling:

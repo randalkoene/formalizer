@@ -21,6 +21,7 @@
 <input type="radio" name="update" value="repeating"> repeating
 <input type="radio" name="update" value="variable"> variable
 <input type="radio" name="update" value="both" checked> both
+(<a href="/formalizer/nodes-schedule-help.html" target="_blank">help</a>)
 | verbose <input type="checkbox" name="verbose">
 | show maps <input type="checkbox" name="showmaps">
 | dry-run <input type="checkbox" name="dryrun">
@@ -33,7 +34,7 @@
 | Days to map: <input type="number" name="map_days" style="width: 8em;"> (default: see config or 14)
 [See <a href="/cgi-bin/fzupdate-cgi.py?help=true">fzupdate-cgi.py Help info</a>.]
 | Full map days: <input type="number" name="full_map_days" style="width: 8em;"> (default: see config, helps with Full update)
-| Overhead multiplier: <input type="text" name="ovmultiplier" style="width: 8em;"> (<i>legacy</i>, default: 2.0, see config)
+| Overhead multiplier: <input type="text" name="ovmultiplier" style="width: 8em;"> (safety margin for Full update, default: 1.1, see config)
 </form>
 <style>
 #btf_radios {
