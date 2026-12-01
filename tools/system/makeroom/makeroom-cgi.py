@@ -13,7 +13,9 @@
 #   action=apply           carry out the approved proposals posted by the form
 #   help=on                show these options
 #
-# Which Nodes are proposed is set in makeroom.json (see README.md).
+# Which Nodes are proposed is set in makeroom.json (see README.md). Nodes whose skip should
+# start out approved, and Nodes never to offer, can also be marked in the form itself; those
+# choices are kept in makeroom-prefs.json and added to the lists in makeroom.json.
 
 try:
     import cgitb; cgitb.enable()
@@ -29,6 +31,8 @@ print("Content-type:text/html\n\n")
 webdata_path = "/var/www/webdata/formalizer"
 configfile = webdata_path+'/makeroom.json'
 historyfile = webdata_path+'/makeroom-history.jsonl'
+prefsfile = webdata_path+'/makeroom-prefs.json'  # written by the form (the config file is not)
+PREF_LISTS = ('skip_default', 'hide')
 
 DEFAULT_CONFIG = {
     'days': 7,
@@ -128,6 +132,35 @@ def load_config() -> tuple:
     return cfg, ''
 
 
+def load_prefs() -> tuple:
+    """Lists set from the form: {'skip_default': [...], 'hide': [...]}, plus a message on trouble."""
+    prefs = {k: [] for k in PREF_LISTS}
+    try:
+        with open(prefsfile, 'r') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return prefs, ''
+    except (OSError, ValueError) as e:
+        return prefs, f'Could not read {prefsfile}: {e}. Choices made in the form are not in effect.'
+    for k in PREF_LISTS:
+        if isinstance(data.get(k), list):
+            prefs[k] = [x for x in data[k] if isinstance(x, str) and ID_RE.match(x)]
+    return prefs, ''
+
+
+def save_prefs(prefs: dict) -> str:
+    """Write the form's lists (via a temporary file, so a failed write leaves the old file). Returns an error or ''."""
+    tmp = prefsfile + '.tmp'
+    try:
+        with open(tmp, 'w') as f:
+            json.dump({k: sorted(set(prefs[k])) for k in PREF_LISTS}, f, indent=1)
+            f.write('\n')
+        os.replace(tmp, prefsfile)
+    except OSError as e:
+        return f'Could not save {prefsfile}: {e}'
+    return ''
+
+
 def esc(s) -> str:
     return html.escape(str(s), quote=True)
 
@@ -205,10 +238,33 @@ def node_age(nid: str) -> str:
     return nid[0:4]
 
 
+EXPLAIN = '''<details class="note"><summary>How pre-checked and hidden Nodes work</summary>
+<ul>
+<li><b>default</b> (skip table): tick it to have this Node's skip start out approved every time the form opens,
+untick it to stop that. It is saved when you press <i>Carry out approved</i>, even if the skip itself is not approved.</li>
+<li><b>hide</b> (both tables): tick it to stop offering this Node here. Hidden Nodes are listed at the bottom of the form,
+where <b>unhide</b> brings one back.</li>
+<li>These choices are kept in <code>%s</code> and added to the <code>skip_default</code> and <code>hide</code> lists
+in <code>%s</code>. Nodes listed in that configuration file show a greyed-out box here: change those in the file.</li>
+<li>A dry run shows these changes too, without saving them.</li>
+</ul></details>
+''' % (prefsfile, configfile)
+
+
+def pref_box(kind: str, nid: str, in_cfg: bool, in_prefs: bool) -> str:
+    """Checkbox for a form choice: greyed out when the configuration file sets it."""
+    if in_cfg:
+        return (f'<input type="checkbox" checked disabled title="set in {esc(configfile)}">')
+    checked = ' checked' if in_prefs else ''
+    return f'<input type="checkbox" name="{kind}_{nid}"{checked}>'
+
+
 def show_form(cfg: dict, days: int, msg: str):
     print(PAGE_HEAD % f'next {days} days')
-    if msg:
-        print(f'<p class="fail">{esc(msg)}</p>')
+    prefs, pmsg = load_prefs()
+    for m in (msg, pmsg):
+        if m:
+            print(f'<p class="fail">{esc(m)}</p>')
     try:
         entries = schedule_entries(days)
     except RuntimeError as e:
@@ -216,16 +272,19 @@ def show_form(cfg: dict, days: int, msg: str):
         print(PAGE_TAIL)
         return
 
-    hide = set(cfg['hide'])
-    skip_default, skip_offer = set(cfg['skip_default']), set(cfg['skip_offer'])
+    cfg_hide, cfg_default = set(cfg['hide']), set(cfg['skip_default'])
+    pref_hide, pref_default = set(prefs['hide']), set(prefs['skip_default'])
+    hide = cfg_hide | pref_hide
+    skip_default, skip_offer = cfg_default | pref_default, set(cfg['skip_offer'])
     move_tdprops = set(cfg['move_tdprops'])
     history = skip_weeks(read_history(), cfg['history_weeks'])
 
     # One row per Node: repeating Nodes may have several instances in the window.
-    skips, moves, seen = [], [], {}
+    skips, moves, seen, hidden_seen = [], [], {}, {}
     for e in entries:
         nid = e['id']
         if nid in hide:
+            hidden_seen.setdefault(nid, e)
             continue
         if nid in seen:
             seen[nid]['count'] += 1
@@ -243,24 +302,28 @@ def show_form(cfg: dict, days: int, msg: str):
     print('<form action="/cgi-bin/makeroom-cgi.py" method="post">')
     print('<input type="hidden" name="action" value="apply">')
     print(f'<input type="hidden" name="days" value="{days}">')
+    print(EXPLAIN)
 
     print('<h2>Skip repeating Nodes</h2>')
     print('<p class="note">An approved skip moves the Node to its next regular occurrence '
-          '(or further, with a larger number). Nodes in <code>skip_default</code> start out approved.</p>')
+          '(or further, with a larger number). Nodes marked <b>default</b> start out approved.</p>')
     if skips:
         print('<table class="mr"><tr><th>skip</th><th>next</th><th>prop</th><th>hrs</th><th>in window</th>'
-              '<th>since</th><th>Node</th><th>skipped recently</th></tr>')
+              '<th>since</th><th>Node</th><th>skipped recently</th><th>default</th><th>hide</th></tr>')
         for e in skips:
             nid = e['id']
             checked = ' checked' if nid in skip_default else ''
             recent = history.get(nid, 0)
             recent_str = f'{recent} of last {cfg["history_weeks"]} weeks' if recent else ''
-            print(f'<tr><td><input type="checkbox" class="approve" name="skip_{nid}"{checked}> '
+            print(f'<tr><td><input type="hidden" name="shown_{nid}" value="1">'
+                  f'<input type="checkbox" class="approve" name="skip_{nid}"{checked}> '
                   f'<input type="number" name="skipn_{nid}" value="1" min="1" max="{max(e["count"], 1) + 10}" style="width:3.5em"></td>'
                   f'<td>{esc(fmt_td(e["td"]))}</td><td>{esc(e["tdprop"])}</td><td>{esc(e["hrs"])}</td>'
                   f'<td>{e["count"]}&times;</td><td>{node_age(nid)}</td>'
                   f'<td>{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span></td>'
-                  f'<td class="note">{esc(recent_str)}</td></tr>')
+                  f'<td class="note">{esc(recent_str)}</td>'
+                  f'<td>{pref_box("default", nid, nid in cfg_default, nid in pref_default)}</td>'
+                  f'<td>{pref_box("hide", nid, False, False)}</td></tr>')
         print('</table>')
     else:
         print('<p class="muted">No repeating Nodes to propose.</p>')
@@ -269,7 +332,7 @@ def show_form(cfg: dict, days: int, msg: str):
     print(f'<p class="note">Proposed: the same weekday and time {cfg["move_days"]} days later. '
           'These start out declined. Change the date before approving if you like.</p>')
     if moves:
-        print('<table class="mr"><tr><th>move</th><th>now</th><th>to</th><th>hrs</th><th>Node</th></tr>')
+        print('<table class="mr"><tr><th>move</th><th>now</th><th>to</th><th>hrs</th><th>Node</th><th>hide</th></tr>')
         for e in moves:
             nid = e['id']
             t = td_to_dt(e['td'])
@@ -278,15 +341,73 @@ def show_form(cfg: dict, days: int, msg: str):
                   f'<td>{esc(fmt_td(e["td"]))}</td>'
                   f'<td><input type="datetime-local" name="newtd_{nid}" value="{new}"></td>'
                   f'<td>{esc(e["hrs"])}</td>'
-                  f'<td>{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span></td></tr>')
+                  f'<td>{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span></td>'
+                  f'<td>{pref_box("hide", nid, False, False)}</td></tr>')
         print('</table>')
     else:
         print('<p class="muted">No VTD Nodes to propose.</p>')
 
+    if hide:
+        print('<h2>Hidden Nodes</h2>')
+        print('<p class="note">Never offered above. Those with a box can be brought back with <b>unhide</b>; '
+              'the others are hidden in the configuration file. Nodes not in the Schedule window show only their ID.</p>')
+        print('<table class="mr"><tr><th>unhide</th><th>Node</th></tr>')
+        for nid in sorted(hide):
+            e = hidden_seen.get(nid)
+            label = (f'{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span>' if e
+                     else f'<a href="/cgi-bin/fzlink.py?id={nid}" target="_blank">{nid}</a>')
+            box = ('<span class="muted" title="set in the configuration file">config</span>' if nid in cfg_hide
+                   else f'<input type="checkbox" name="unhide_{nid}">')
+            print(f'<tr><td>{box}</td><td>{label}</td></tr>')
+        print('</table>')
     print('<p><label><input type="checkbox" name="dryrun"> Dry run (show the commands, change nothing)</label> '
           '<input type="submit" value="Carry out approved"></p>')
     print('</form>')
     print(PAGE_TAIL)
+
+
+def apply_pref_choices(cfg: dict, dryrun: bool, now: str) -> int:
+    """Save default/hide choices posted by the form and show them. Returns the number of changes."""
+    prefs, pmsg = load_prefs()
+    if pmsg:
+        print(f'<p class="fail">{esc(pmsg)} Choices were not saved.</p>')
+        return 0
+    cfg_default, cfg_hide = set(cfg['skip_default']), set(cfg['hide'])
+    default, hide = set(prefs['skip_default']), set(prefs['hide'])
+    changes = []
+    for key in form.keys():
+        m = re.fullmatch(r'(shown|hide|unhide)_(\d{14}\.\d+)', key)
+        if not m:
+            continue
+        kind, nid = m.groups()
+        if kind == 'shown':  # a skip row: its default box is either ticked or not
+            want = bool(form.getvalue(f'default_{nid}')) or nid in cfg_default
+            if want and nid not in default and nid not in cfg_default:
+                default.add(nid); changes.append((nid, 'default on'))
+            elif not want and nid in default:
+                default.discard(nid); changes.append((nid, 'default off'))
+        elif kind == 'hide' and nid not in hide and nid not in cfg_hide:
+            hide.add(nid); changes.append((nid, 'hidden'))
+        elif kind == 'unhide' and nid in hide:
+            hide.discard(nid); changes.append((nid, 'unhidden'))
+    if not changes:
+        return 0
+    err = '' if dryrun else save_prefs({'skip_default': list(default), 'hide': list(hide)})
+    print('<h2>Form choices</h2>')
+    print('<table class="mr"><tr><th>Node</th><th>change</th><th>result</th></tr>')
+    for nid, what in changes:
+        link = f'<a href="/cgi-bin/fzlink.py?id={nid}" target="_blank">{nid}</a>'
+        result = ('<span class="muted">dry run</span>' if dryrun else
+                  (f'<span class="fail">{esc(err)}</span>' if err else '<span class="success">saved</span>'))
+        print(f'<tr><td>{link}</td><td>{esc(what)}</td><td>{result}</td></tr>')
+        if not dryrun:
+            try:
+                with open(historyfile, 'a') as f:
+                    f.write(json.dumps({'t': now, 'id': nid, 'action': 'pref', 'value': what, 'ok': not err}) + '\n')
+            except OSError:
+                pass
+    print('</table>')
+    return len(changes)
 
 
 def apply_choices(cfg: dict, days: int):
@@ -316,9 +437,10 @@ def apply_choices(cfg: dict, days: int):
                 continue
             actions.append((kind, nid, td, ''))
 
-    if not actions:
-        print('<p>Nothing was approved.</p>')
     now = datetime.now().strftime('%Y%m%d%H%M')
+    pref_changes = apply_pref_choices(cfg, dryrun, now)
+    if not actions and not pref_changes:
+        print('<p>Nothing was approved.</p>')
     print('<table class="mr"><tr><th>Node</th><th>action</th><th>result</th></tr>')
     for kind, nid, val, err in actions:
         what = f'skip {val}' if kind == 'skip' else (f'move to {fmt_td(val)}' if val else 'move')

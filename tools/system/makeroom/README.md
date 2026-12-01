@@ -41,9 +41,27 @@ The window starts when the form is opened and covers the next `days` days
 To add a Node, put its ID in the list in the JSON file. The form reads the
 file each time it opens.
 
+### Choices made in the form
+
+`skip_default` and `hide` can also be set from the form, as Nodes come up:
+
+- **default** (skip table): ticked, the Node's skip starts out approved each
+  time the form opens; unticked, it no longer does.
+- **hide** (both tables): the Node is no longer offered. Hidden Nodes are
+  listed at the bottom of the form, where **unhide** brings one back.
+
+These are saved when **Carry out approved** is pressed, also when the skip or
+move itself is not approved. A dry run shows them without saving. They are
+kept in `/var/www/webdata/formalizer/makeroom-prefs.json` (the web server
+cannot write the configuration file) and added to the lists in
+`makeroom.json`. Nodes listed in `makeroom.json` show a greyed-out box and are
+changed in that file. The form page has the same explanation under "How
+pre-checked and hidden Nodes work".
+
 ## History
 
-Every change the form carries out is appended to
+Every change the form carries out (including default/hide choices, as
+`"action": "pref"`) is appended to
 `/var/www/webdata/formalizer/makeroom-history.jsonl`. The form uses it to
 show in how many recent weeks a Node was skipped. A Node that is skipped
 every week is probably due to be replaced or changed rather than skipped
