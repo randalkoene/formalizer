@@ -37,6 +37,7 @@
 #define __LOGTYPES_HPP (__COREVERSION_HPP)
 
 #include <memory>
+#include <algorithm>
 #include <map>
 #include <ctime>
 
@@ -628,17 +629,22 @@ inline bool Log_chunk::set_Node_rapid_access(Node & _node) { ///
 }
 
 /**
- * Extend the Log chunk entries list a Log entry. The entry is appended,
- * and if it is the first one in the list then its ID key is copied to
+ * Extend the Log chunk entries list with a Log entry. The entry is inserted
+ * in ID order, and the ID key of the first entry in the list is kept in
  * `first_entry`.
+ * 
+ * Note: The entries list must stay in ID order, because code that uses it
+ *       treats the last entry as the newest. Entry IDs are stored in the
+ *       database as text, so a query sorted by ID returns `.10` before `.2`.
+ *       Inserting in ID order here corrects that for every way of loading.
  * 
  * @param entry is a new Log entry record.
  */
 inline void Log_chunk::add_Entry(Log_entry &entry) {
-    if (entries.empty()) {
-        first_entry = entry.id.key();
-    }
-    entries.push_back(&entry);
+    auto pos = std::upper_bound(entries.begin(), entries.end(), &entry,
+        [](const Log_entry * a, const Log_entry * b) { return a->get_id_key() < b->get_id_key(); });
+    entries.insert(pos, &entry);
+    first_entry = entries.front()->id.key();
 }
 
 /**

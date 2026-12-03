@@ -76,13 +76,18 @@ void get_Log_data(Postgres_access & pa, std::string chunk_id_str, entry_data & e
 
     auto entryptr_vec = edata.c_newest->get_entries();
     if (edata.newest_minor_id > 0) {
-        // Return the specified entry.
-        if (edata.newest_minor_id > entryptr_vec.size()) {
-            standard_exit_error(exit_missing_data, "Specified Log entry ID minor id enumerator exceeds number of entries in Log chunk.", __func__);
+        // Return the specified entry. Look it up by minor ID, not by position:
+        // deleting an entry leaves a gap in the minor IDs (e.g. only .3 left
+        // after .1 and .2 were deleted), so position and minor ID can differ.
+        edata.e_newest = nullptr;
+        for (auto entryptr : entryptr_vec) {
+            if (entryptr && (entryptr->get_minor_id() == edata.newest_minor_id)) {
+                edata.e_newest = entryptr;
+                break;
+            }
         }
-        edata.e_newest = entryptr_vec[edata.newest_minor_id-1]; // counts from 1
         if (!edata.e_newest) {
-            standard_exit_error(exit_missing_data, "Specified Log entry content returns null content.", __func__);
+            standard_exit_error(exit_missing_data, "Specified Log entry minor ID not found in Log chunk.", __func__);
         }
     } else {
         // Return the newest (last) entry or nullptr.

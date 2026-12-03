@@ -438,6 +438,8 @@ def try_subprocess_check_output(thecmdstring: str, resstore: str, verbosity=1, p
                 print(errstr)
             else:
                 results['stderr'] += errstr
+        if resstore:
+            results[resstore] = cpe.output if cpe.output else b''
         return cpe.returncode
     else:
         if resstore:
