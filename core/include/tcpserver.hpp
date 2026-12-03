@@ -14,6 +14,7 @@
 // std
 //#include <ctime>
 #include <atomic>
+#include <map>
 
 // core
 #include "error.hpp"

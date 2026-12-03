@@ -15,6 +15,7 @@
 #include "config.hpp"
 #include "standard.hpp"
 #include "tcpserver.hpp"
+#include "fzpostgres.hpp" // Logaccess.hpp needs Postgres_access (fzserverpq gets it through Graphaccess.hpp).
 #include "Logaccess.hpp"
 // #include "Graphaccess.hpp"
 

@@ -52,8 +52,10 @@ LOCALLIB = $(BOOSTINTERPROCESSLIB_REQS)
 # +----- begin: Essential include and library paths for this program -----+
 INCLUDES := -I$(CPATH) -I$(COREINCLUDEPATH)
 INCLUDES += -I$(POSTGRESINC)
-INCLUDES += -I$(LOCALINC) -I/usr/include/python3.8
-#LIB_PATH = $(POSTGRESLIB) $(LOCALLIB) -lpython3.8
+INCLUDES += -I$(LOCALINC) $(shell python3-config --includes)
+# Embedding Python with Boost.Python and its numpy module (test_cpppython only), for the installed Python 3 version.
+PYTHONEMBEDLIB = $(shell python3-config --ldflags --embed) -lboost_python$(PYVER) -lboost_numpy$(PYVER)
+PYVER = $(shell python3 -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')
 LIB_PATH = $(POSTGRESLIB) $(LOCALLIB)
 # +----- begin: Essential include and library paths for this program -----+
 
@@ -152,7 +154,7 @@ test_shared_memory_client: $(OBJ)/test_shared_memory_client.o $(CORE_OBJS)
 	$(CCPP) $(CPPFLAGS) $(STANDARD_STREAMS)  $^ -o test_shared_memory_client $(LIB_PATH)
 
 test_cpppython: $(OBJ)/test_cpppython.o $(CORE_OBJS)
-	$(CCPP) $(CPPFLAGS) $(STANDARD_STREAMS)  $^ -o test_cpppython $(LIB_PATH)
+	$(CCPP) $(CPPFLAGS) $(STANDARD_STREAMS)  $^ -o test_cpppython $(LIB_PATH) $(PYTHONEMBEDLIB)
 
 test_libfunction: $(OBJ)/test_libfunction.o $(CORE_OBJS)
 	$(CCPP) $(CPPFLAGS) $(STANDARD_STREAMS)  $^ -o test_libfunction $(LIB_PATH)

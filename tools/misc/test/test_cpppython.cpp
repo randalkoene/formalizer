@@ -15,7 +15,8 @@ from C++ code with interfaces usable from Python.
 // *** compare with other Formalizer programs using Boost and their Makefiles.
 // *** Some steps:
 // *** - To get pyconfig.h: sudo apt install python3-dev
-// *** - To make pyconfig.h discoverable: add -I/usr/include/python3.8 to Makefile INCLUDES
+// *** - To make pyconfig.h discoverable: the Makefile adds `python3-config --includes`
+// *** - Linking needs libboost-python-dev and libboost-numpy for the installed Python 3
 
 #include <boost/python/numpy.hpp>
 #include <iostream>

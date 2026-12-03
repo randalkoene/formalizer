@@ -136,7 +136,7 @@ init: FORCE
 
 
 $(OBJ)/fzserverpq-log.o: fzserverpq-log.cpp fzserverpq-log.hpp version.hpp
-	$(CCPP) $(CPPFLAGS) $(COLORS) $(STANDARD_STREAMS) -c fzserverpq-log.cpp -o $(OBJ)/fzserverpq-log.o
+	$(CCPP) $(CPPFLAGS) $(COLORS) $(FORMALIZERROOT) $(STANDARD_STREAMS) -c fzserverpq-log.cpp -o $(OBJ)/fzserverpq-log.o
 
 fzserverpq-log: $(OBJ)/fzserverpq-log.o $(CORE_OBJS)
 	$(CCPP) $(CPPFLAGS) $(STANDARD_STREAMS)  $^ -o fzserverpq-log $(LIB_PATH)
