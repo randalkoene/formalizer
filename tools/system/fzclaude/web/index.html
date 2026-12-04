@@ -63,6 +63,16 @@
       </div>
       <pre id="scope-status" class="output small"></pre>
     </div>
+    <div class="card">
+      <div class="card-head"><h2>Check a Node</h2></div>
+      <p class="rule-help">Can Claude see a Node, and which rule decides that? Uses the current scope, built from the
+        saved rules (not unsaved changes below). The answer goes to your browser only, never to Claude.</p>
+      <form id="check-form" class="adder" autocomplete="off">
+        <input type="text" id="check-id" placeholder="Paste a Node ID or a Formalizer link to a Node">
+        <button class="btn" type="submit">Check</button>
+      </form>
+      <div id="check-result"></div>
+    </div>
     <div class="card explainer">
       <h2>How the rules combine</h2>
       <ol>

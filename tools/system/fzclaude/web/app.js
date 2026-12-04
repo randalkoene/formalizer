@@ -34,7 +34,8 @@ function linkify(text) {
     `<a class="nid" data-id="${id}" href="${FZ_WEB}/cgi-bin/fzlink.py?id=${id}" target="_blank" rel="noopener">${id}</a>`);
 }
 
-const NID_EXTERNAL_VIEWS = '#view-proposals, #view-checkboxes';
+// Also in Settings' "Check a Node" result: those Nodes are often outside scope, so the Use tab would only say so.
+const NID_EXTERNAL_VIEWS = '#view-proposals, #view-checkboxes, #check-result';
 
 document.addEventListener('mouseover', e => {
   const a = e.target.closest('a.nid');
@@ -250,6 +251,46 @@ $('#scope-refresh').addEventListener('click', async () => {
     const r = await api('run', { method: 'POST', body: { cmd: 'scope', opts: { action: 'refresh' } } });
     $('#scope-status').innerHTML = linkify(r.output || r.stderr);
   } catch (err) { $('#scope-status').textContent = 'Error: ' + err.message; }
+});
+
+/* Check a Node: is it in scope, and why. */
+
+function checkNodeList(nodes, arrows) {
+  return `<ol class="check-chain${arrows ? '' : ' plain'}">${nodes.map(n =>
+    `<li>${linkify(n.id)} <span class="muted">${esc(n.excerpt)}${n.topics.length ? ' · ' + esc(n.topics.join(', ')) : ''}</span></li>`
+  ).join('')}</ol>`;
+}
+
+function renderCheck(r) {
+  const pill = r.in_scope === true ? '<span class="pill pos">in scope</span>'
+    : r.in_scope === false ? '<span class="pill neg">not in scope</span>' : '<span class="pill warn">not found</span>';
+  const node = r.found
+    ? `<div class="check-node">${linkify(r.id)} <span class="muted">${esc(r.status)} · ${esc(r.td)}${
+        r.topics.length ? ' · ' + esc(r.topics.join(', ')) : ''}</span><div>${esc(r.excerpt)}</div></div>`
+    : `<div class="check-node"><code>${esc(r.id)}</code></div>`;
+  const sections = r.sections.map(s => `<div class="check-why">${linkify(s.text)}${
+    s.chain.length ? checkNodeList(s.chain, true) : ''}${s.nodes.length ? checkNodeList(s.nodes, false) : ''}</div>`).join('');
+  const notes = r.notes.map(n => `<div class="banner warn check-note">${esc(n)}</div>`).join('');
+  return `<div class="check-result">${node}<p class="check-verdict">${pill} ${esc(r.verdict)}</p>${sections}${notes}
+    <p class="muted check-built">Scope built ${esc(r.scope_built)}.</p></div>`;
+}
+
+$('#check-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = $('#check-id').value.trim();
+  if (!v) return;
+  const m = v.match(ID_RE);
+  if (!m) {
+    $('#check-result').innerHTML = '<div class="banner neg">That does not contain a Node ID (YYYYmmddHHMMSS.n).</div>';
+    return;
+  }
+  $('#check-id').value = m[0];
+  $('#check-result').innerHTML = '<p class="muted">Checking…</p>';
+  try {
+    $('#check-result').innerHTML = renderCheck(await api('scope-check', { query: { id: m[0] } }));
+  } catch (err) {
+    $('#check-result').innerHTML = `<div class="banner neg">${esc(err.message)}</div>`;
+  }
 });
 
 function renderTopicList() {

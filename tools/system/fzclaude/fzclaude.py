@@ -465,23 +465,27 @@ def compute_scope(cfg: dict) -> dict:
     excl_single = set(cfg['exclude'])
     excl_topics = set(cfg['exclude_topic'])
     hidden = {'unreadable': 0, 'exclude': 0, 'exclude_tree': 0, 'exclude_topic': 0, 'shared_outside': 0}
+    hidden_ids = {}  # reachable but hidden Node -> the reason (a key of hidden), for fzclaude-web's scope check
     visible = {}
     for nid in reachable:
         d = f.cache.get(nid)
         if d is None:
-            hidden['unreadable'] += 1
+            reason = 'unreadable'
         elif nid in excl_single:
-            hidden['exclude'] += 1
+            reason = 'exclude'
         elif nid in excluded_tree:
-            hidden['exclude_tree'] += 1
+            reason = 'exclude_tree'
         elif set(parse_topics(d['topics'])) & excl_topics:
-            hidden['exclude_topic'] += 1
+            reason = 'exclude_topic'
         else:
             m = node_meta(d)
             if cfg['strict_shared'] and nid not in explicit and any(s not in reachable for s in m['sups']):
-                hidden['shared_outside'] += 1
+                reason = 'shared_outside'
             else:
                 visible[nid] = m
+                continue
+        hidden[reason] += 1
+        hidden_ids[nid] = reason
 
     scope = {
         'created': now_stamp(),
@@ -494,6 +498,8 @@ def compute_scope(cfg: dict) -> dict:
         'visible': visible,
         # For the checkboxes command with checkboxes_all, which must still honor exclude_tree.
         'excluded_tree': sorted(excluded_tree),
+        # For fzclaude-web's "Check a Node": why each reachable Node is hidden.
+        'hidden_ids': hidden_ids,
     }
     write_json(SCOPE_PATH, scope)
     return scope

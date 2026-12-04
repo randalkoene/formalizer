@@ -176,7 +176,13 @@ The page has four tabs:
   place, Node IDs show their descriptions, and topics are suggested from
   your topic list. Saving validates the configuration, keeps the previous
   version in `config-history/`, rebuilds the scope, and shows the result.
-  Earlier versions can be loaded back.
+  Earlier versions can be loaded back. **Check a Node** takes a Node ID (or
+  a Formalizer link) and says whether the Node is in scope and which rule
+  decides that: the include root it sits below (with the chain of Nodes in
+  between), the exclude rule that hides it, the superiors outside the
+  included set that `strict_shared` objects to, or that no include rule
+  reaches it. It answers from the current `scope.json`, so it is quick, and
+  it warns when that scope is out of date or was built from other rules.
 - **Proposals** lists Claude's proposals with each step's reason and exact
   command. You can apply a proposal (with or without a backup first) or
   decline it.
@@ -437,7 +443,7 @@ All of these are in `~/.formalizer/fzclaude/`:
 
 - `config.json`: the rules (yours).
 - `scope.json`: the cached visible set, holding structure and hashes but no
-  text.
+  text, and the reason each reachable but hidden Node is hidden.
 - `snapshot.json`: the baseline for `changes`.
 - `disclosure.jsonl`: one line per call.
 - `proposals/`: proposals and their results.

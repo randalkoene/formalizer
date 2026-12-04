@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fzclaude-web - Browser interface for fzclaude, on 127.0.0.1:8712.
 
-Lets you edit the fzclaude scope rules with explanations alongside, see
-exactly what Claude would receive from each fzclaude command, review and
+Lets you edit the fzclaude scope rules with explanations alongside, check
+whether a Node is in scope and why, see exactly what Claude would receive from each fzclaude command, review and
 apply Claude's proposals, and see what was sent to Claude.
 
 Everything goes through fzclaude itself: reads run 'fzclaude <command>' as a
@@ -199,6 +199,189 @@ def lookup_node(nid: str) -> dict:
     return {'id': nid, 'found': True, 'excerpt': fzclaude.one_line(fzclaude.html_to_text(d['text']), 140),
             'topics': m['topics'], 'comp': m['comp'], 'td': fzclaude.fmt_td(m['td']),
             'deps': len(m['deps']), 'in_scope': in_scope}
+
+
+# ------------------------------------------------------------- "Check a Node"
+#
+# Explains, from the current scope.json and the saved rules, whether Claude can see a Node and
+# which rule decides that. Runs here only: nothing about the Node is sent to Claude.
+
+class Metas:
+    """Node metadata as in scope['visible'], read with fzgraphhtml for Nodes outside it."""
+
+    def __init__(self, vis: dict, workers: int):
+        self.vis, self.fetcher, self.cache = vis, fzclaude.Fetcher(workers), {}
+
+    def get(self, ids) -> dict:
+        need = [i for i in ids if i not in self.vis and i not in self.cache]
+        for i, d in self.fetcher.get_many(need).items():
+            self.cache[i] = fzclaude.node_meta(d) if d else None
+        return {i: self.vis.get(i) or self.cache.get(i) for i in ids}
+
+    def brief(self, ids) -> list:
+        """[{id, excerpt, topics}] for showing a list or a chain of Nodes."""
+        data = self.fetcher.get_many(list(ids))
+        return [{'id': i, 'excerpt': fzclaude.one_line(fzclaude.html_to_text(d['text']), 90) if d else '(could not be read)',
+                 'topics': fzclaude.parse_topics(d['topics']) if d else []} for i, d in data.items()]
+
+
+def path_up(nid: str, metas: Metas, allowed, is_target, limit=3000):
+    """Shortest chain [target, ..., nid] from nid up through superiors that allowed() accepts,
+    ending at a Node for which is_target(id, meta) is true. None if there is none (within limit)."""
+    parent, frontier = {nid: None}, [nid]
+    while frontier and len(parent) < limit:
+        cand = []
+        for n, m in metas.get(frontier).items():
+            for s in (m['sups'] if m else []):
+                if s not in parent and allowed(s):
+                    parent[s] = n
+                    cand.append(s)
+        for s, m in metas.get(cand).items():
+            if m and is_target(s, m):
+                path = [s]
+                while parent[path[-1]] is not None:
+                    path.append(parent[path[-1]])
+                return path
+        frontier = cand
+    return None
+
+
+def tags_text(tags) -> str:
+    return ', '.join(f"'{t}'" for t in sorted(tags))
+
+
+def scope_check(nid: str) -> dict:
+    try:
+        cfg = fzclaude.load_config()
+    except SystemExit:
+        raise ValueError('the saved configuration is missing or has problems (see the top of this page), '
+                         'so fzclaude refuses to run and Claude sees nothing')
+    if not os.path.exists(fzclaude.SCOPE_PATH):
+        raise ValueError('no scope has been built yet: press "Rebuild now"')
+    try:
+        scope = fzclaude.read_json(fzclaude.SCOPE_PATH)
+        vis = scope['visible']
+    except (ValueError, KeyError):
+        raise ValueError('scope.json cannot be read: press "Rebuild now"')
+    hidden_ids = scope.get('hidden_ids')  # missing in a scope.json written by an older fzclaude
+    excl_tree = set(scope.get('excluded_tree', []))
+    res = {'id': nid, 'sections': [], 'notes': [], 'scope_built': fzclaude.fmt_td(scope.get('created', ''))}
+    sec = res['sections']
+
+    def say(text, chain=None, nodes=None):
+        sec.append({'text': text, 'chain': chain or [], 'nodes': nodes or []})
+
+    if scope.get('config_hash') != fzclaude.config_hash(cfg):
+        res['notes'].append('The scope was built with other rules than the saved ones. Press "Rebuild now" for an '
+                            'up-to-date answer (Claude\'s next fzclaude call rebuilds it too).')
+    age = (time.time() - scope.get('created_epoch', 0)) / 60
+    if age > cfg['scope_max_age_minutes']:
+        res['notes'].append(f'The scope is {int(age)} minutes old. Nodes and links made since then are not in it yet; '
+                            'press "Rebuild now" to include them.')
+
+    d = fzclaude.fetch_node(nid)
+    if d is None:
+        res.update(found=False, in_scope=None, verdict='No such Node, or it could not be read.')
+        return res
+    m = fzclaude.node_meta(d)
+    topics = set(m['topics'])
+    res.update(found=True, excerpt=fzclaude.one_line(fzclaude.html_to_text(d['text']), 140), topics=m['topics'],
+               status=fzclaude.status_word(m['comp']), td=fzclaude.fmt_td(m['td']))
+    metas = Metas(vis, cfg['workers'])
+    metas.cache[nid] = m
+
+    # How include rules reach it (also asked for hidden Nodes, to show what the exclusion overrides).
+    include_ids, tree_tags, single_tags = set(cfg['include']), set(cfg['include_topic_tree']), set(cfg['include_topic'])
+
+    def include_reason():
+        if nid in include_ids:
+            say('It is an include root (include: Nodes and everything below them).')
+            return True
+        if topics & tree_tags:
+            say(f'It has the topic {tags_text(topics & tree_tags)} (include_topic_tree).')
+            return True
+        if topics & single_tags:
+            say(f'It has the topic {tags_text(topics & single_tags)} (include_topic).')
+            return True
+        reachable = (lambda s: s in vis or s in hidden_ids) if hidden_ids is not None else (lambda s: s in vis)
+        path = path_up(nid, metas, reachable,
+                       lambda s, mm: s in include_ids or bool(set(mm['topics']) & tree_tags))
+        if not path:
+            return False
+        root, rm = path[0], metas.get([path[0]])[path[0]]
+        rule = 'include' if root in include_ids else f"include_topic_tree {tags_text(set(rm['topics']) & tree_tags)}"
+        say(f'It is below {root}, which the {rule} rule includes with everything below it:', chain=metas.brief(path))
+        return True
+
+    if nid in vis:
+        res['in_scope'] = True
+        res['verdict'] = 'In scope: Claude can see this Node and its Log entries.'
+        if not include_reason():
+            say('(No path to an include rule was found within the search limit.)')
+        explicit = nid in include_ids or topics & (tree_tags | single_tags)
+        if cfg['strict_shared'] and m['sups'] and not explicit:
+            say('strict_shared is on, and all of its superiors are inside the included set.')
+        return res
+
+    res['in_scope'] = False
+    res['verdict'] = 'Not in scope: Claude cannot see this Node or its Log entries.'
+    reason = hidden_ids.get(nid) if hidden_ids is not None else None
+
+    # What the exclude rules say about it (these apply whether or not an include rule reaches it).
+    excl = []
+    if nid in cfg['exclude']:
+        excl.append(('It is listed under exclude (single Nodes).', None))
+    if topics & set(cfg['exclude_topic']):
+        excl.append((f"It has the topic {tags_text(topics & set(cfg['exclude_topic']))} (exclude_topic).", None))
+    if nid in cfg['exclude_tree']:
+        excl.append(('It is listed under exclude_tree (Nodes and everything below them).', None))
+    elif topics & set(cfg['exclude_topic_tree']):
+        excl.append((f"It has the topic {tags_text(topics & set(cfg['exclude_topic_tree']))} (exclude_topic_tree).", None))
+    elif nid in excl_tree:
+        etags = set(cfg['exclude_topic_tree'])
+        path = path_up(nid, metas, lambda s: s in excl_tree,
+                       lambda s, mm: s in cfg['exclude_tree'] or bool(set(mm['topics']) & etags))
+        if path:
+            root, rm = path[0], metas.get([path[0]])[path[0]]
+            rule = 'exclude_tree' if root in cfg['exclude_tree'] else \
+                f"exclude_topic_tree {tags_text(set(rm['topics']) & etags)}"
+            excl.append((f'It is below {root}, which the {rule} rule hides with everything below it:', metas.brief(path)))
+        else:
+            excl.append(('It is in an excluded subtree (exclude_tree or exclude_topic_tree).', None))
+
+    if reason in ('exclude', 'exclude_tree', 'exclude_topic'):
+        include_reason()
+        say('But an exclude rule hides it, and exclude rules always win:')
+        for text, chain in excl:
+            say(text, chain=chain)
+    elif reason == 'shared_outside':
+        include_reason()
+        outside = [s for s in m['sups'] if s not in vis and s not in hidden_ids]
+        say('But strict_shared is on, and it is also below Nodes outside the included set, so it stays hidden. '
+            'To show it, include one of these (or a Node above it), or turn strict_shared off:',
+            nodes=metas.brief(outside))
+    elif reason == 'unreadable':
+        say('An include rule reaches it, but it could not be read when the scope was built. Press "Rebuild now".')
+    elif hidden_ids is not None:
+        say('No include rule reaches it: it is not an include root, has no included topic, and is not below an '
+            'include root. To show it, add it (or a Node above it) to include.')
+        if nid[:12] >= scope.get('created', ''):
+            res['notes'].append('This Node was made after the scope was built. Press "Rebuild now" to see whether '
+                                'the rules include it.')
+        if excl:
+            say('Exclude rules would hide it anyway:')
+            for text, chain in excl:
+                say(text, chain=chain)
+    else:
+        for text, chain in excl:
+            say(text, chain=chain)
+        say('This scope was built by an older fzclaude that does not record why Nodes are hidden. '
+            'Press "Rebuild now" for the full reason.')
+
+    if cfg['checkboxes_all'] and not fzclaude.excluded_by_rules(nid, d, cfg, {'excluded_tree': excl_tree}):
+        res['notes'].append('checkboxes_all is on: open checkboxes in Log entries that belong to this Node are still '
+                            'shown to Claude by the checkboxes command, with this Node\'s ID and a short excerpt.')
+    return res
 
 
 def all_topics() -> list:
@@ -478,6 +661,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not fzclaude.ID_FULL_RE.match(nid):
                     raise ValueError('not a Node ID')
                 return lookup_node(nid)
+            if name == 'scope-check':
+                nid = q.get('id', '')
+                if not fzclaude.ID_FULL_RE.match(nid):
+                    raise ValueError('not a Node ID')
+                return scope_check(nid)
             if name == 'topics':
                 return {'topics': all_topics()}
             if name == 'proposals':
