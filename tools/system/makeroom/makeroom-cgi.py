@@ -49,6 +49,8 @@ DEFAULT_CONFIG = {
 ID_RE = re.compile(r'^\d{14}\.\d+$')
 LIST_TEMPLATE = ('node=STRING:@@R@@{{ node_id }}@@F@@{{ rawtd }}@@F@@{{ req_hrs }}'
                  '@@F@@{{ tdprop }}@@F@@{{ topic }}@@F@@{{ excerpt }}\n')
+DATES_TEMPLATE = 'node=STRING:@@R@@{{ node_id }}@@F@@{{ rawtd }}\n'
+REPEAT_HORIZON_DAYS = 400  # how far ahead to look for the instance a skip lands on
 
 form = cgi.FieldStorage()
 
@@ -111,6 +113,33 @@ function markRow(chkbx) {
     chkbx.closest('tr').classList.toggle('approved', chkbx.checked);
 }
 document.querySelectorAll('input.approve').forEach(c => { markRow(c); c.addEventListener('change', () => markRow(c)); });
+function approveRow(inp) {
+    const c = inp.closest('tr').querySelector('input.approve');
+    if (c && !c.checked) { c.checked = true; markRow(c); }
+}
+function updateSkipRow(tr) {
+    const n_inp = tr.querySelector('input.skipn');
+    const shift = tr.querySelector('input.shift');
+    const shifted = shift && shift.value && shift.value !== shift.dataset.orig;
+    if (n_inp) n_inp.disabled = shifted;
+    const cell = tr.querySelector('td.skipto');
+    if (shifted) {
+        if (cell) cell.textContent = 'shift instead of skip: later instances follow from the new date';
+        return;
+    }
+    if (!cell || !cell.dataset.to) return;
+    const labels = JSON.parse(cell.dataset.to);
+    const n = parseInt(n_inp.value, 10);
+    cell.textContent = (n >= 1 && n <= labels.length) ? labels[n - 1] : '?';
+}
+document.querySelectorAll('input.skipn').forEach(i => {
+    updateSkipRow(i.closest('tr'));
+    i.addEventListener('input', () => { updateSkipRow(i.closest('tr')); approveRow(i); });
+});
+document.querySelectorAll('input.shift').forEach(i => {
+    i.addEventListener('input', () => { updateSkipRow(i.closest('tr')); approveRow(i); });
+});
+document.querySelectorAll('input.newtd').forEach(i => { i.addEventListener('input', () => approveRow(i)); });
 </script>
 </body>
 </html>
@@ -203,6 +232,57 @@ def schedule_entries(days: int) -> list:
     return entries
 
 
+def repeat_dates(ids: set) -> dict:
+    """Upcoming instance dates (YYYYmmddHHMM) of the given repeating Nodes, the current one first.
+
+    These come from the Schedule listing with repeats, which steps through instances the same way
+    a skip does (Add_to_Date with the Node's pattern, stopping at the end of a limited span), so
+    skipping n instances moves a Node to the date at index n.
+    """
+    if not ids:
+        return {}
+    p = run(['./fzgraphhtml', '-I', '-r', '-N', 'all', '-D', str(REPEAT_HORIZON_DAYS), '-F', 'txt', '-e',
+             '-o', 'STDOUT', '-E', os.devnull, '-q', '-T', DATES_TEMPLATE],
+            capture_output=True, text=True, errors='replace')
+    if p.returncode != 0:
+        raise RuntimeError(f'fzgraphhtml returned {p.returncode}')
+    res = {}
+    for rec in p.stdout.split('@@R@@')[1:]:
+        f = rec.rstrip('\n').split('@@F@@')
+        if len(f) < 2:
+            continue
+        nid = f[0].strip()
+        if nid in ids:
+            res.setdefault(nid, []).append(f[1].strip())
+    return {k: sorted(set(v)) for k, v in res.items()}
+
+
+def skip_labels(dates: list, max_n: int, horizon) -> list:
+    """Where skipping n = 1..max_n instances lands, as text for the form.
+
+    A skip never goes past the last instance of a limited repeat span (the Node then stops
+    repeating). The span is taken to end where the listing stops more than one interval before
+    the horizon; otherwise instances past the listing are simply further away than the horizon.
+    """
+    ts = [td_to_dt(d) for d in dates]
+    if not ts or None in ts:
+        return ['?'] * max_n
+    span_ends = len(ts) >= 2 and ts[-1] + (ts[-1] - ts[-2]) <= horizon
+
+    def label(i: int) -> str:
+        return f'{ts[i].strftime("%a %Y-%m-%d %H:%M")} (+{(ts[i] - ts[0]).days} d)'
+
+    labels = []
+    for n in range(1, max_n + 1):
+        if n < len(ts) - 1 or (n == len(ts) - 1 and not span_ends):
+            labels.append(label(n))
+        elif span_ends:
+            labels.append(label(len(ts) - 1) + ', the last instance: it stops repeating')
+        else:
+            labels.append(f'after {horizon.strftime("%Y-%m-%d")} (not listed)')
+    return labels
+
+
 def read_history() -> list:
     recs = []
     try:
@@ -218,11 +298,11 @@ def read_history() -> list:
 
 
 def skip_weeks(history: list, weeks: int) -> dict:
-    """For each Node, in how many of the last 'weeks' weeks it was skipped with this form."""
+    """For each Node, in how many of the last 'weeks' weeks it was skipped or shifted with this form."""
     since = datetime.now() - timedelta(weeks=weeks)
     res = {}
     for r in history:
-        if r.get('action') != 'skip' or not r.get('ok'):
+        if r.get('action') not in ('skip', 'shift') or not r.get('ok'):
             continue
         t = td_to_dt(r.get('t', ''))
         if t and t >= since:
@@ -299,6 +379,13 @@ def show_form(cfg: dict, days: int, msg: str):
         elif e['tdprop'] in move_tdprops:
             moves.append(e)
 
+    dates_msg = ''
+    try:
+        rdates = repeat_dates({e['id'] for e in skips})
+    except RuntimeError as e:
+        rdates, dates_msg = {}, f'Could not read later instances, so skip dates are not shown: {e}'
+    horizon = datetime.now() + timedelta(days=REPEAT_HORIZON_DAYS)
+
     print('<form action="/cgi-bin/makeroom-cgi.py" method="post">')
     print('<input type="hidden" name="action" value="apply">')
     print(f'<input type="hidden" name="days" value="{days}">')
@@ -306,19 +393,35 @@ def show_form(cfg: dict, days: int, msg: str):
 
     print('<h2>Skip repeating Nodes</h2>')
     print('<p class="note">An approved skip moves the Node to its next regular occurrence '
-          '(or further, with a larger number). Nodes marked <b>default</b> start out approved.</p>')
+          '(or further, with a larger number). <b>skip to</b> shows where it would land. '
+          'To move the Node to another day instead, change <b>or shift to</b>: that sets its target date, '
+          'and all later instances follow from the new date (a weekly Node shifted to Wednesday stays on '
+          'Wednesdays). Changing the number or the date approves the row. '
+          'Nodes marked <b>default</b> start out approved.</p>')
+    if dates_msg:
+        print(f'<p class="fail">{esc(dates_msg)}</p>')
     if skips:
-        print('<table class="mr"><tr><th>skip</th><th>next</th><th>prop</th><th>hrs</th><th>in window</th>'
-              '<th>since</th><th>Node</th><th>skipped recently</th><th>default</th><th>hide</th></tr>')
+        print('<table class="mr"><tr><th>skip</th><th>next</th><th>skip to</th><th>or shift to</th><th>prop</th><th>hrs</th><th>in window</th>'
+              '<th>since</th><th>Node</th><th>skipped/shifted recently</th><th>default</th><th>hide</th></tr>')
         for e in skips:
             nid = e['id']
             checked = ' checked' if nid in skip_default else ''
             recent = history.get(nid, 0)
             recent_str = f'{recent} of last {cfg["history_weeks"]} weeks' if recent else ''
+            max_n = max(e['count'], 1) + 10
+            if nid in rdates:
+                labels = skip_labels(rdates[nid], max_n, horizon)
+                to_cell = (f'<td class="skipto" data-to="{esc(json.dumps(labels))}">{esc(labels[0])}</td>')
+            else:
+                to_cell = '<td class="skipto muted">?</td>'
+            t = td_to_dt(e['td'])
+            cur = t.strftime('%Y-%m-%dT%H:%M') if t else ''
+            shift_cell = (f'<td><input type="datetime-local" class="shift" name="shift_{nid}" value="{cur}" data-orig="{cur}">'
+                          f'<input type="hidden" name="shiftorig_{nid}" value="{cur}"></td>')
             print(f'<tr><td><input type="hidden" name="shown_{nid}" value="1">'
                   f'<input type="checkbox" class="approve" name="skip_{nid}"{checked}> '
-                  f'<input type="number" name="skipn_{nid}" value="1" min="1" max="{max(e["count"], 1) + 10}" style="width:3.5em"></td>'
-                  f'<td>{esc(fmt_td(e["td"]))}</td><td>{esc(e["tdprop"])}</td><td>{esc(e["hrs"])}</td>'
+                  f'<input type="number" class="skipn" name="skipn_{nid}" value="1" min="1" max="{max_n}" style="width:3.5em"></td>'
+                  f'<td>{esc(fmt_td(e["td"]))}</td>{to_cell}{shift_cell}<td>{esc(e["tdprop"])}</td><td>{esc(e["hrs"])}</td>'
                   f'<td>{e["count"]}&times;</td><td>{node_age(nid)}</td>'
                   f'<td>{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span></td>'
                   f'<td class="note">{esc(recent_str)}</td>'
@@ -330,7 +433,7 @@ def show_form(cfg: dict, days: int, msg: str):
 
     print('<h2>Move VTD Nodes to later</h2>')
     print(f'<p class="note">Proposed: the same weekday and time {cfg["move_days"]} days later. '
-          'These start out declined. Change the date before approving if you like.</p>')
+          'These start out declined. Changing the date approves the row.</p>')
     if moves:
         print('<table class="mr"><tr><th>move</th><th>now</th><th>to</th><th>hrs</th><th>Node</th><th>hide</th></tr>')
         for e in moves:
@@ -339,7 +442,7 @@ def show_form(cfg: dict, days: int, msg: str):
             new = (t + timedelta(days=cfg['move_days'])).strftime('%Y-%m-%dT%H:%M') if t else ''
             print(f'<tr><td><input type="checkbox" class="approve" name="move_{nid}"></td>'
                   f'<td>{esc(fmt_td(e["td"]))}</td>'
-                  f'<td><input type="datetime-local" name="newtd_{nid}" value="{new}"></td>'
+                  f'<td><input type="datetime-local" class="newtd" name="newtd_{nid}" value="{new}"></td>'
                   f'<td>{esc(e["hrs"])}</td>'
                   f'<td>{node_link(nid, e["excerpt"])} <span class="muted">[{esc(e["topic"])}]</span></td>'
                   f'<td>{pref_box("hide", nid, False, False)}</td></tr>')
@@ -419,7 +522,15 @@ def apply_choices(cfg: dict, days: int):
         if not m:
             continue
         kind, nid = m.groups()
-        if kind == 'skip':
+        shift_val = form.getvalue(f'shift_{nid}', '')
+        if kind == 'skip' and shift_val and shift_val != form.getvalue(f'shiftorig_{nid}', ''):
+            try:
+                td = datetime.strptime(shift_val, '%Y-%m-%dT%H:%M').strftime('%Y%m%d%H%M')
+            except ValueError:
+                actions.append(('shift', nid, '', f'invalid new target date for {nid}: {shift_val}'))
+                continue
+            actions.append(('shift', nid, td, ''))
+        elif kind == 'skip':
             try:
                 n = int(form.getvalue(f'skipn_{nid}', '1'))
             except ValueError:
@@ -443,11 +554,15 @@ def apply_choices(cfg: dict, days: int):
         print('<p>Nothing was approved.</p>')
     print('<table class="mr"><tr><th>Node</th><th>action</th><th>result</th></tr>')
     for kind, nid, val, err in actions:
-        what = f'skip {val}' if kind == 'skip' else (f'move to {fmt_td(val)}' if val else 'move')
+        if kind == 'skip':
+            what = f'skip {val}'
+        else:
+            what = (f'{kind} to {fmt_td(val)}' if val else kind)
         link = f'<a href="/cgi-bin/fzlink.py?id={nid}" target="_blank">{nid}</a>'
         if err:
             print(f'<tr><td>{link}</td><td>{esc(what)}</td><td class="fail">{esc(err)}</td></tr>')
             continue
+        # A shift sets the target date of a repeating Node, as a move does for a VTD Node.
         api = f'/fz/graph/nodes/{nid}?skip={val}' if kind == 'skip' else f'/fz/graph/nodes/{nid}?targetdate={val}'
         cmd = ['./fzgraph', '-E', 'STDOUT', '-C', api]
         if dryrun:
