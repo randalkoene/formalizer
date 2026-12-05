@@ -6,6 +6,10 @@
 # by fzbackup-from-web-cgi.py through fzserverpq (CGIbg_run_as_user), so that
 # it runs as the Formalizer user. It also works from a terminal.
 #
+#   0. Check that the off-site repository can be reached (Google sign-in).
+#      If the sign-in has expired, stop before doing anything: renew it with
+#      fzbackup-renew-gdrive.sh and run the backup again. (Any other problem
+#      with the check is only a warning: the local steps are still useful.)
 #   1. Daily operations (fzdaily.sh; at most once per day).
 #   2. Fresh database backup (fzbackup), unless step 1 just made one.
 #   3. Commit and push ~/.formalizer to GitHub.
@@ -13,8 +17,9 @@
 #   5. Summary.
 #
 # For the web page, it prints a line "=== STEP n/5 HH:MM:SS <name>" at the
-# start of each step and ends with "RESULT: OK", "RESULT: FAILED in step(s) ..."
-# or (when stopped by fzbackup-stop.sh) "RESULT: STOPPED in step n". Its PID is
+# start of each step and ends with "RESULT: OK", "RESULT: FAILED in step(s) ...",
+# "RESULT: SIGNIN EXPIRED ..." (nothing was done) or (when stopped by
+# fzbackup-stop.sh) "RESULT: STOPPED in step n". Its PID is
 # in $pidfile while it runs. A failed step does not stop the later steps.
 #
 # Usage: fzbackup-mirror-to-github.sh [-S <signalfile>]
@@ -76,6 +81,21 @@ newest_db_backup() {
 }
 
 echo "Formalizer backup started at `date '+%Y-%m-%d %H:%M:%S'`."
+
+# Step 0: can the off-site copy (step 4) be made? Checked first, so that an
+# expired Google sign-in stops the backup at once instead of at the end.
+stepname="Check the off-site sign-in"
+echo ""
+fzbackup-offsite.py --check
+check_rc=$?
+if [ $check_rc -eq 2 ]; then
+	echo ""
+	echo "RESULT: SIGNIN EXPIRED. Nothing was backed up. Renew the Google Drive sign-in in a terminal with fzbackup-renew-gdrive.sh, then run the backup again."
+	signal_done
+	exit 2
+elif [ $check_rc -ne 0 ]; then
+	echo "WARNING: the off-site check failed (see above). The local steps run anyway, but step 4 will probably fail."
+fi
 
 start_step 1 "Daily operations (at most once per day)"
 before=$(newest_db_backup)

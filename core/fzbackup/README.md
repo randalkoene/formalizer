@@ -15,18 +15,27 @@ the Graph, Log, Named Nodes Lists, and such.
 
 4. The background process writes its output to a known file.
 
-5. The CGI script waits (up to 15 seconds) until the backup has started, i.e. until
+5. The backup script first checks the Google Drive sign-in of the off-site copy
+   (`fzbackup-offsite.py --check`). If it has expired, the script stops at once with
+   `RESULT: SIGNIN EXPIRED` and nothing is done: the progress page explains how to renew
+   the sign-in (`fzbackup-renew-gdrive.sh` in a terminal) and has a **Run the backup
+   again** button. Any other problem with the check is only a warning, because the
+   local steps are still useful. When the sign-in expires within a day, the page shows
+   a warning.
+
+6. The CGI script waits (up to 15 seconds) until the backup has started, i.e. until
    `fzbackup-mirror-to-github.sh` has written its PID file
    (`/var/www/webdata/formalizer/fzbackup-web.pid`), and returns the progress page.
 
-6. The progress page reads the output file (`/formalizer/data/fzbackup-mirror-to-github.out`)
+7. The progress page reads the output file (`/formalizer/data/fzbackup-mirror-to-github.out`)
    every second and shows it live, ticks off the five steps (daily operations, fresh
    database backup, commit and push `~/.formalizer`, encrypted off-site copy, summary),
    shows the elapsed time, and ends with the script's last line: `RESULT: OK`,
    `RESULT: FAILED in step(s) ...` (a failed step does not stop the later ones) or
-   `RESULT: STOPPED in step n`. There is no time limit.
+   `RESULT: STOPPED in step n`. There is no time limit. After a result other than OK
+   the page offers **Run the backup again**.
 
-7. If no new output appears for 2 minutes, the page says which step is in progress and
+8. If no new output appears for 2 minutes, the page says which step is in progress and
    offers **Keep waiting** or **Stop backup**. Stop (also always available as a button)
    runs `fzbackup-stop.sh` through fzserverpq in the same way. It stops only the backup
    script and the processes it started (deepest first), removes an interrupted database
@@ -44,7 +53,9 @@ Both `fzbackup-mirror-to-github.sh` and `fzbackup-stop.sh` must be listed in
 Cron calls `fzdaily.sh` at three times of day only because the laptop may be asleep at
 some of them; the once-per-day stamp makes sure there is one daily backup. A backup you
 request yourself should be from that moment, so the web backup makes its own database
-dump (step 2) whenever step 1 did not just make one.
+dump (step 2) whenever step 1 did not just make one. `fzdaily.sh` exits with code 1 when
+any of its activities failed (each is reported with a line `fzdaily: FAILED ...`), so a
+failure in the daily operations shows as a failed step 1.
 
 **Interrupted dumps.** `fzbackup` writes the dump under a hidden temporary name
 (`.partial-formalizer-postgres-backup-...gz`) and renames it only when `pg_dump` and
@@ -123,16 +134,35 @@ why) and what it would delete.
 ## `fzbackup-offsite.py` - Encrypted off-site copy
 
 ```
-fzbackup-offsite.py [--no-forget] [-q]
+fzbackup-offsite.py [--no-forget] [-q] [--check] [--signed-in]
 ```
+
+`--check` only checks that the repository can be reached, which needs the Google
+sign-in. `--signed-in` records that the sign-in was just renewed and then makes the copy
+(`fzbackup-renew-gdrive.sh` uses it). Exit codes: 0 = done, 1 = failed, 2 = the Google
+Drive sign-in has expired.
 
 Backs up `~/.formalizer/archive` with restic and thins out old snapshots by the same rule
 as `fzbackup-prune.py` (`--no-forget` skips that). Runs daily from `fzdaily_do.source` and
 from the DayWiz backup button. After every run it writes a status file for the Backups
 page (`offsite_status_file`, by default
 `/var/www/html/formalizer/fzbackup-offsite-status.json`): the time, whether it worked,
-whether the Google sign-in expired, the snapshots, and which database backups are in which
-snapshots. Settings are in the fzbackup config (see the script header). Setup: "Setting up
+whether the Google sign-in expired, when it expires next, the snapshots, and which
+database backups are in which snapshots. Settings are in the fzbackup config (see the
+script header). A day before the sign-in expires, it prints a warning (also on the web
+backup page and the Backups page).
+
+## `fzbackup-renew-gdrive.sh` - Renew the Google Drive sign-in
+
+```
+fzbackup-renew-gdrive.sh [remote]
+```
+
+Run it in a terminal. It shows how to answer rclone's three questions (`y`, `y`, `n`),
+runs `rclone config reconnect gdrive:` (a browser opens to sign in), checks the sign-in,
+records when it was renewed (`~/.config/rclone/formalizer-signin-date`, for the expiry
+warnings) and makes the off-site copy. Needed every 7 days while the Google OAuth app is
+in "Testing" (setup step 2 below). Setup: "Setting up
 encrypted off-site backups" below.
 
 ## The Backups page
@@ -235,7 +265,9 @@ hold the backups:
    files to NAME's own Google Drive. It collects and shares no data." Because the app only
    asks for access to the files it creates, publishing needs no review by Google.
 
-   Until it is published, renew the sign-in weekly with `rclone config reconnect gdrive:`.
+   Until it is published, renew the sign-in weekly with `fzbackup-renew-gdrive.sh`.
+   After publishing, renew it once more and set `"signin_days" : 0` in the fzbackup
+   config, which turns off the expiry warnings.
    Adding yourself as a test user is not needed to sign in, and Google may refuse it for
    some accounts.
 

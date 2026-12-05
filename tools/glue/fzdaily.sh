@@ -33,6 +33,10 @@ if [ "$1" = "-h" ]; then
     echo "The set of activities to carry out is sourced from the file"
     echo "$fzdaily_do. Add activities there."
     echo ""
+    echo "Exit code: 1 if any of the activities failed (each failure is"
+    echo "reported with a line starting with 'fzdaily: FAILED'), else 0."
+    echo "The activities are not repeated later on the same day."
+    echo ""
     exit 
 fi
 
@@ -48,7 +52,16 @@ if [ "$datestamp" != "$prevstamp" ]; then
 
     if [ -f $fzdaily_do ]; then
 
+        # Count the activities that fail (any command with a non-zero exit code),
+        # so that callers such as the web backup can see it.
+        fzdaily_failed=0
+        trap 'fzdaily_rc=$?; fzdaily_failed=$((fzdaily_failed+1)); echo "fzdaily: FAILED (exit code $fzdaily_rc): $BASH_COMMAND"' ERR
         source $fzdaily_do
+        trap - ERR
 
+        if [ $fzdaily_failed -gt 0 ]; then
+            echo "fzdaily: $fzdaily_failed daily activities failed."
+            exit 1
+        fi
     fi
 fi

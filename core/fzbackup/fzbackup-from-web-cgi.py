@@ -9,7 +9,10 @@
 # the Formalizer user in the background (CGIbg_run_as_user), and then shows the
 # backup's progress live: the page polls the output file in /formalizer/data/
 # every second, ticks off the steps, shows the elapsed time and ends with a
-# clear OK, FAILED or STOPPED. There is no time limit. When no new output has
+# clear OK, FAILED, STOPPED or SIGNIN EXPIRED. There is no time limit. The
+# backup first checks the Google Drive sign-in of the off-site copy; if it has
+# expired, nothing is done and the page explains how to renew it
+# (fzbackup-renew-gdrive.sh in a terminal) and offers to run the backup again. When no new output has
 # appeared for 2 minutes, the page says so and offers to stop the backup
 # (fzbackup-stop.sh, also run through fzserverpq).
 #
@@ -108,6 +111,9 @@ PAGE = '''Content-type:text/html
 .result-failed { background-color: #c62828; color: white; padding: 6px 10px; }
 .result-stopped { background-color: #ef6c00; color: white; padding: 6px 10px; }
 #stall { display: none; border: 2px solid #ef6c00; padding: 8px; margin: 8px 0; }
+#renew { display: none; border: 2px solid #c62828; padding: 8px; margin: 8px 0; }
+#signinwarn { display: none; border: 2px solid #ef6c00; padding: 8px; margin: 8px 0; }
+#rerun { display: none; }
 pre.out { background-color: var(--bgcolor-textarea); color: var(--fgcolor-textarea); padding: 6px; max-height: 60vh; overflow: auto; }
 </style>
 </head>
@@ -116,6 +122,17 @@ pre.out { background-color: var(--bgcolor-textarea); color: var(--fgcolor-textar
 <h2>Formalizer backup</h2>
 %s
 <p id="status">Waiting for the backup's output... <span id="elapsed"></span></p>
+<div id="renew">
+<b>The Google Drive sign-in for the off-site copy has expired.</b> Google ends it after 7 days
+while the Google app of the off-site backup is not published yet.
+<ol>
+<li>In a terminal, run <code>fzbackup-renew-gdrive.sh</code>. It shows how to answer rclone's three
+questions, opens a browser to sign in, and then makes the off-site copy.</li>
+<li>Then run the whole backup again:
+<button type="button" class="button button2" onclick="runAgain();">Run the backup again</button></li>
+</ol>
+</div>
+<div id="signinwarn"></div>
 <ol id="steps">
 <li class="step-todo">Daily operations (at most once per day)</li>
 <li class="step-todo">Fresh database backup</li>
@@ -131,6 +148,7 @@ The backup may just be slow (e.g. Google Drive), or it may be stuck
 <button type="button" class="button button1" onclick="stopBackup();">Stop backup</button>
 </div>
 <p><button type="button" id="stopbtn" class="button button2" onclick="stopBackup();">Stop backup</button></p>
+<p id="rerun"><button type="button" class="button button2" onclick="runAgain();">Run the backup again</button></p>
 <pre id="out" class="out"></pre>
 <details id="listsbox" style="display:none;"><summary>Lists of backup files</summary><pre id="lists" class="out"></pre></details>
 <p>[<a href="/cgi-bin/fzbackup-cgi.py?action=show" target="_blank">Backups page</a>]
@@ -169,17 +187,32 @@ function render(text) {
   return current ? items[current-1].textContent : '';
 }
 
+// The sentence fzbackup-offsite.py prints when the Google sign-in has expired.
+const SIGNIN_EXPIRED = 'The Google Drive sign-in has expired.';
+
+function showSigninNotices(text) {
+  const w = text.match(/^WARNING: the Google Drive sign-in.*$/m);
+  if (w) { el('signinwarn').textContent = w[0]; el('signinwarn').style.display = 'block'; }
+  if (text.includes(SIGNIN_EXPIRED)) el('renew').style.display = 'block';
+}
+
 function showResult(text) {
-  const m = text.match(/^RESULT: (OK|FAILED|STOPPED)(.*)$/m);
+  const m = text.match(/^RESULT: (OK|FAILED|STOPPED|SIGNIN EXPIRED)(.*)$/m);
   if (!m) return false;
   finished = true;
-  const cls = {OK: 'result-ok', FAILED: 'result-failed', STOPPED: 'result-stopped'}[m[1]];
-  const msg = {OK: 'Backup done.', FAILED: 'Backup finished with a problem: see the FAILED lines below.', STOPPED: 'Backup stopped.'}[m[1]];
-  el('status').innerHTML = '<span class="' + cls + '">' + msg + ' (' + m[1] + m[2] + ')</span> ' + el('elapsed').outerHTML;
+  const cls = {OK: 'result-ok', FAILED: 'result-failed', STOPPED: 'result-stopped', 'SIGNIN EXPIRED': 'result-failed'}[m[1]];
+  const msg = {OK: 'Backup done.', FAILED: 'Backup finished with a problem: see the FAILED lines below.', STOPPED: 'Backup stopped.',
+               'SIGNIN EXPIRED': 'Nothing was backed up: the Google Drive sign-in has expired. See below how to renew it.'}[m[1]];
+  const detail = m[1] === 'SIGNIN EXPIRED' ? '' : ' (' + m[1] + m[2] + ')';
+  el('status').innerHTML = '<span class="' + cls + '">' + msg + detail + '</span> ' + el('elapsed').outerHTML;
   el('stall').style.display = 'none';
   el('stopbtn').style.display = 'none';
+  // The renewal box has its own button to run the backup again.
+  if (m[1] !== 'OK' && el('renew').style.display !== 'block') el('rerun').style.display = 'block';
   return true;
 }
+
+function runAgain() { window.location.href = '/cgi-bin/fzbackup-from-web-cgi.py?t=' + Date.now(); }
 
 async function poll() {
   if (finished) return;
@@ -190,7 +223,8 @@ async function poll() {
       if (text !== lastText) { lastText = text; lastChangeMs = Date.now(); }
       // Only show output of this run (the file still holds the previous run's until it starts).
       if (text.startsWith('Formalizer backup started') || text.includes('=== STEP')) {
-        const stepName = render(text);
+        const stepName = render(text) || 'checking the off-site sign-in';
+        showSigninNotices(text);
         if (showResult(text)) { render(text); return; }
         el('status').firstChild.textContent = 'Backup running: ' + stepName + '. ';
         const quietMs = Date.now() - lastChangeMs;

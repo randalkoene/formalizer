@@ -140,6 +140,28 @@ def backup_time(name: str) -> datetime:
     return datetime.strptime(BACKUP_NAME_RE.match(name).group(1), '%Y%m%d%H%M')
 
 
+def signin_line(status: dict):
+    """When the Google sign-in expires (while the Google OAuth app is in Testing,
+    after 7 days). Known once fzbackup-renew-gdrive.sh has recorded a renewal."""
+    if not status.get('signin_expires') or status.get('auth_expired'):
+        return
+    try:
+        expires = datetime.strptime(status['signin_expires'], '%Y-%m-%d %H:%M')
+    except ValueError:
+        return
+    hours_left = (expires - datetime.now()).total_seconds() / 3600
+    when = f'{expires:%a %Y-%m-%d %H:%M}'
+    if hours_left <= 0:
+        print(f'<li class="fail">The Google Drive sign-in has probably expired ({when}). Renew it in a terminal '
+              'with <code>fzbackup-renew-gdrive.sh</code>.</li>')
+    elif hours_left <= 24:
+        print(f'<li class="fail">The Google Drive sign-in expires on {when}, in {hours_left:.0f} hours. Renew it '
+              'soon in a terminal with <code>fzbackup-renew-gdrive.sh</code>.</li>')
+    else:
+        print(f'<li>Google Drive sign-in renewed {status.get("signin_renewed", "?")}, lasts until {when} '
+              '(renew with <code>fzbackup-renew-gdrive.sh</code>).</li>')
+
+
 def status_section(local: dict, status: dict):
     print('<h4>Status</h4>\n<ul>')
     if local:
@@ -166,7 +188,8 @@ def status_section(local: dict, status: dict):
                   f'{html.escape(status.get("message", ""))}. Last successful run: {last_ok}.</li>')
             if status.get('auth_expired'):
                 print('<li class="fail">The Google Drive sign-in has expired. Renew it in a terminal with '
-                      '<code>rclone config reconnect gdrive:</code> and then run <code>fzbackup-offsite.py</code>.</li>')
+                      '<code>fzbackup-renew-gdrive.sh</code> (it signs in again and makes the off-site copy).</li>')
+        signin_line(status)
     print('<li class="note">Retention, for local backups and off-site snapshots: the newest backup of each day '
           'for 14 days, of each week for 3 months, of each month forever, plus the 4 most recent.</li>')
     print('</ul>')
