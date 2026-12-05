@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/fz.css">
+<link rel="stylesheet" href="/fzuistate.css">
+<link rel="icon" href="/favicon-logentry-32x32.png">
+<title>Log Timeline</title>
+<style type="text/css">
+.tl-wrap { width: 100%; }
+.tl-text { max-width: 1100px; }
+#tl-dayhover { position: absolute; display: none; pointer-events: none; box-sizing: border-box;
+  border: 2px solid currentColor; border-radius: 2px; }
+.tl-note { opacity: 0.75; font-size: 13px; }
+.tl-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 16px 0; }
+.tl-tile { border: 1px solid rgba(128,128,128,0.35); border-radius: 6px; padding: 6px 12px; min-width: 150px; }
+.tl-tile .tl-label { font-size: 12px; opacity: 0.75; }
+.tl-tile .tl-value { font-size: 20px; font-weight: bold; }
+.tl-tile .tl-sub { font-size: 12px; opacity: 0.75; }
+.tl-controls { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin: 8px 0; }
+.tl-canvas-box { position: relative; width: 100%; }
+.tl-canvas-box canvas { display: block; width: 100%; }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; margin: 6px 0 4px 40px; }
+.tl-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+#tl-tooltip { position: fixed; display: none; pointer-events: none; z-index: 2000; padding: 4px 8px; border-radius: 4px;
+  font-size: 12px; line-height: 1.4; background: rgba(30,30,30,0.92); color: #fff; white-space: nowrap; }
+table.tl-table { border-collapse: collapse; font-size: 13px; }
+table.tl-table th, table.tl-table td { padding: 2px 10px; text-align: right; }
+table.tl-table th { border-bottom: 1px solid rgba(128,128,128,0.5); }
+table.tl-table td:first-child, table.tl-table th:first-child { text-align: left; }
+table.tl-table tbody tr:nth-child(even) { background: rgba(128,128,128,0.10); }
+table.tl-notes td { vertical-align: top; }
+table.tl-notes th, table.tl-notes td { text-align: left; }
+table.tl-notes th:nth-child(3), table.tl-notes td:nth-child(3) { text-align: right; }
+table.tl-notes td.tl-notetext { text-align: left; white-space: pre-wrap; max-width: 800px; }
+table.tl-notes td.tl-noteactions { white-space: nowrap; }
+.tl-noteform { margin: 10px 0 6px 0; padding: 8px 12px; border: 1px solid rgba(128,128,128,0.35); border-radius: 6px; max-width: 820px; }
+.tl-noteform label { margin-right: 14px; }
+.tl-noteform textarea { width: 100%; box-sizing: border-box; margin: 6px 0; }
+</style>
+</head>
+<body>
+<script type="module" src="/fzuistate.js"></script>
+<div class="tl-wrap">
+<h1>Log Timeline</h1>
+<p class="tl-note tl-text">
+Where the Log has Log chunks, from 1999 to now. A day counts as having Log when logged time falls in it
+or a Log chunk began on it. Time is split at local midnight, so a chunk that runs past midnight also counts for the next day
+(with "Log chunks started", such a day falls in the lowest bin). Click a day or a month to open that part of the Log.
+Shift-click a day or a month to pick the period for a new note (first From, then To).
+</p>
+
+<div class="tl-tiles" id="tl-tiles"></div>
+
+<h3>Share of days with Log, by month</h3>
+<div class="tl-canvas-box"><canvas id="tl-months" aria-label="Share of days with Log, by month" role="img"></canvas></div>
+
+<h3>Hours logged per day with Log, by month</h3>
+<p class="tl-note tl-text">Average over the days in the month that have Log. Around 24 h means the Log covers whole days;
+a lower level means logging only part of the day, for example during work hours.</p>
+<div class="tl-canvas-box"><canvas id="tl-hours" aria-label="Hours logged per day with Log, by month" role="img"></canvas></div>
+<p class="tl-note">Orange bands with numbers are your notes, listed under <a href="#tl-notes-h">Notes</a>.</p>
+
+<h3>Each day</h3>
+<div class="tl-controls">
+<label>Color days by
+<select id="tl-measure">
+<option value="hours">hours logged</option>
+<option value="chunks">Log chunks started</option>
+</select></label>
+</div>
+<div class="tl-legend" id="tl-legend"></div>
+<div class="tl-canvas-box"><canvas id="tl-days" aria-label="Log per day, one row per year" role="img"></canvas><div id="tl-dayhover"></div></div>
+
+<h3 id="tl-notes-h">Notes</h3>
+<p class="tl-note tl-text">Notes on periods of this history: what happened and why the Log looks the way it does.
+They are kept in <code>/var/www/webdata/formalizer/log_timeline_notes.json</code>.</p>
+<p id="tl-notes-status" class="tl-note"></p>
+<table class="tl-table tl-notes" id="tl-notes"></table>
+<form id="tl-noteform" class="tl-noteform" autocomplete="off">
+<b id="tl-noteform-title">Add a note</b><br>
+<label>From <input type="date" id="tl-note-from" required></label>
+<label>To <input type="date" id="tl-note-to"></label> <span class="tl-note">(leave To empty for a single day)</span><br>
+<textarea id="tl-note-text" rows="3" placeholder="What happened in this period?" required></textarea><br>
+<button type="submit" id="tl-note-save">Add note</button>
+<button type="button" id="tl-note-cancel" style="display:none">Cancel edit</button>
+<span id="tl-note-msg" class="tl-note"></span>
+</form>
+
+<h3>Years</h3>
+<table class="tl-table" id="tl-years"></table>
+
+<h3>Gaps without Log</h3>
+<div class="tl-controls">
+<label>Show gaps of at least <input type="number" id="tl-mingap" value="14" min="1" style="width:5em"> days</label>
+<span id="tl-gapcount" class="tl-note"></span>
+</div>
+<table class="tl-table" id="tl-gaps"></table>
+
+<p class="tl-note tl-text" id="tl-footnote"></p>
+<hr>
+<p>[<a href="/index.html">fz: Top</a>] [<a href="/admin.html">fz: Admin</a>] [<a href="/cgi-bin/fzlogdata-cgi.py?full=true">Log: Full Issues Inspection</a>]</p>
+</div>
+<div id="tl-tooltip"></div>
+
+<script type="application/json" id="timeline-data">{{ timeline-json }}</script>
+<script>
+(function() {
+'use strict';
+
+// The timeline starts in this year, or earlier if the Log does.
+const FIRST_YEAR = 1999;
+const DAY_MS = 86400000;
+const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const WEEKDAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+
+// Sequential blue, one hue. Light surfaces: light to dark. Dark surfaces: dark to light.
+const RAMP_LIGHT = ['#b6d5f8', '#6aabf1', '#338ced', '#1b64be', '#0e3d7e'];
+const RAMP_DARK  = ['#0f4a96', '#1b64be', '#338ced', '#84b9f3', '#cce3fd'];
+const NO_LOG = 'rgba(128,128,128,0.18)';
+
+const BINS = {
+    hours: { // minutes
+        edges: [60, 180, 360, 600],
+        labels: ['under 1 h', '1 to 3 h', '3 to 6 h', '6 to 10 h', '10 h or more'],
+        value: d => d.m,
+    },
+    chunks: {
+        edges: [2, 4, 8, 16],
+        labels: ['0 to 1', '2 to 3', '4 to 7', '8 to 15', '16 or more'],
+        value: d => d.c,
+    },
+};
+
+const data = JSON.parse(document.getElementById('timeline-data').textContent);
+
+// ---- Dates (calendar arithmetic in UTC, so there are no DST surprises) ----
+
+function parseYmd(s) {
+    return Date.UTC(+s.slice(0,4), +s.slice(4,6)-1, +s.slice(6,8));
+}
+function ymdKey(t) {
+    const d = new Date(t);
+    return String(d.getUTCFullYear()) + String(d.getUTCMonth()+1).padStart(2,'0') + String(d.getUTCDate()).padStart(2,'0');
+}
+function prettyDate(t, withWeekday) {
+    const d = new Date(t);
+    const s = d.getUTCFullYear() + '-' + String(d.getUTCMonth()+1).padStart(2,'0') + '-' + String(d.getUTCDate()).padStart(2,'0');
+    return withWeekday ? WEEKDAYS[d.getUTCDay()] + ' ' + s : s;
+}
+function fmtHours(min) {
+    const h = min / 60;
+    if (h >= 100) return Math.round(h).toLocaleString();
+    return h.toFixed(1);
+}
+function logURL(t, days) {
+    return '/cgi-bin/fzloghtml-cgi.py?startfrom=' + ymdKey(t) + '0000&daysinterval=' + days;
+}
+
+const byKey = new Map();
+for (const [k, m, c] of data.days) byKey.set(k, { m: m, c: c });
+
+const tToday = parseYmd(data.generated.slice(0,8));
+const tFirstLog = data.oldest ? parseYmd(data.oldest.slice(0,8)) : tToday;
+const firstYear = Math.min(FIRST_YEAR, new Date(tFirstLog).getUTCFullYear());
+const lastYear = new Date(tToday).getUTCFullYear();
+const tStart = Date.UTC(firstYear, 0, 1);
+
+// One record per day from Jan 1 of firstYear to today.
+const days = [];
+for (let t = tStart; t <= tToday; t += DAY_MS) {
+    const d = new Date(t);
+    const rec = byKey.get(ymdKey(t));
+    const y = d.getUTCFullYear();
+    days.push({
+        t: t,
+        y: y,
+        mo: d.getUTCMonth(),
+        doy: Math.round((t - Date.UTC(y, 0, 1)) / DAY_MS),
+        m: rec ? rec.m : 0,
+        c: rec ? rec.c : 0,
+        logged: !!rec && (rec.m > 0 || rec.c > 0),
+    });
+}
+
+// ---- Gaps: runs of days without Log ----
+
+const gaps = []; // { from, to, n, before } (before: ends at the first Log chunk)
+{
+    let runStart = -1;
+    for (let i = 0; i <= days.length; i++) {
+        const isGap = (i < days.length) && !days[i].logged;
+        if (isGap && runStart < 0) runStart = i;
+        if (!isGap && runStart >= 0) {
+            gaps.push({
+                from: days[runStart].t,
+                to: days[i-1].t,
+                n: i - runStart,
+                before: days[runStart].t < tFirstLog,
+                ongoing: i === days.length,
+            });
+            runStart = -1;
+        }
+    }
+}
+const gapsInLog = gaps.filter(g => !g.before);
+
+// ---- Months ----
+
+const months = [];
+{
+    const index = new Map();
+    for (const d of days) {
+        const key = d.y * 12 + d.mo;
+        let mo = index.get(key);
+        if (!mo) {
+            mo = { y: d.y, mo: d.mo, t: Date.UTC(d.y, d.mo, 1), n: 0, logged: 0, m: 0, c: 0 };
+            index.set(key, mo);
+            months.push(mo);
+        }
+        mo.n++;
+        if (d.logged) mo.logged++;
+        mo.m += d.m;
+        mo.c += d.c;
+    }
+}
+
+// ---- Years ----
+
+const years = [];
+for (let y = firstYear; y <= lastYear; y++) {
+    years.push({ y: y, n: 0, logged: 0, m: 0, c: 0, longest: 0 });
+}
+{
+    let run = 0, runYear = firstYear;
+    for (const d of days) {
+        const yr = years[d.y - firstYear];
+        if (d.y !== runYear) { run = 0; runYear = d.y; }
+        yr.n++;
+        yr.m += d.m;
+        yr.c += d.c;
+        if (d.logged) {
+            yr.logged++;
+            run = 0;
+        } else {
+            run++;
+            if (run > yr.longest) yr.longest = run;
+        }
+    }
+}
+
+// ---- Summary tiles ----
+
+function tile(label, value, sub) {
+    return '<div class="tl-tile"><div class="tl-label">' + label + '</div><div class="tl-value">' + value +
+        '</div><div class="tl-sub">' + (sub || '&nbsp;') + '</div></div>';
+}
+{
+    const inLog = days.filter(d => d.t >= tFirstLog);
+    const loggedDays = inLog.filter(d => d.logged).length;
+    const totalMin = days.reduce((a, d) => a + d.m, 0);
+    const spanYears = (tToday - tFirstLog) / (365.25 * DAY_MS);
+    let longest = null;
+    for (const g of gapsInLog) if (!longest || g.n > longest.n) longest = g;
+    let html = '';
+    html += tile('First Log chunk', prettyDate(tFirstLog), spanYears.toFixed(1) + ' years ago');
+    html += tile('Days with Log', loggedDays.toLocaleString(),
+        'of ' + inLog.length.toLocaleString() + ' since the first chunk (' + (inLog.length ? Math.round(100 * loggedDays / inLog.length) : 0) + '%)');
+    html += tile('Time logged', fmtHours(totalMin) + ' h', data.num_chunks.toLocaleString() + ' Log chunks');
+    html += tile('Longest gap', longest ? longest.n.toLocaleString() + ' days' : 'none',
+        longest ? prettyDate(longest.from) + ' to ' + prettyDate(longest.to) : '');
+    html += tile('Gaps of 14+ days', gapsInLog.filter(g => g.n >= 14).length.toLocaleString(), 'since the first chunk');
+    document.getElementById('tl-tiles').innerHTML = html;
+
+    const notes = [];
+    if (tStart < tFirstLog) {
+        notes.push('Days before the first Log chunk (' + prettyDate(tFirstLog) + ') are shown as days without Log.');
+    }
+    if (data.unclosed > 0) notes.push(data.unclosed + ' unclosed Log chunk(s) other than the newest count as started but add no time.');
+    if (data.inverted > 0) notes.push(data.inverted + ' Log chunk(s) that close before they open add no time.');
+    notes.push('Data generated ' + data.generated.slice(0,4) + '-' + data.generated.slice(4,6) + '-' + data.generated.slice(6,8) +
+        ' ' + data.generated.slice(8,10) + ':' + data.generated.slice(10,12) + '. Newest Log chunk: ' + data.newest + '.');
+    document.getElementById('tl-footnote').textContent = notes.join(' ');
+}
+
+// ---- Theme ----
+
+function surfaceIsDark() {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const m = bg.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+    if (!m) return false;
+    if (m[4] !== undefined && +m[4] === 0) return false; // transparent: browser default (white)
+    const lum = (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255;
+    return lum < 0.45;
+}
+function textColor() {
+    return getComputedStyle(document.body).color || '#000';
+}
+
+// ---- Tooltip ----
+
+const tooltip = document.getElementById('tl-tooltip');
+function showTooltip(ev, html) {
+    tooltip.innerHTML = html;
+    tooltip.style.display = 'block';
+    const r = tooltip.getBoundingClientRect();
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + r.width > window.innerWidth - 4) x = ev.clientX - r.width - 14;
+    if (y + r.height > window.innerHeight - 4) y = ev.clientY - r.height - 14;
+    tooltip.style.left = x + 'px';
+    tooltip.style.top = y + 'px';
+}
+function hideTooltip() { tooltip.style.display = 'none'; }
+
+// ---- Canvas helpers ----
+
+function setupCanvas(canvas, cssHeight) {
+    const dpr = window.devicePixelRatio || 1;
+    const cssWidth = canvas.parentElement.clientWidth;
+    canvas.style.height = cssHeight + 'px';
+    canvas.width = Math.round(cssWidth * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    return { ctx: ctx, w: cssWidth, h: cssHeight };
+}
+
+const LEFT = 40; // room for year labels
+
+// Year ticks: label every k-th year so labels do not collide.
+function yearStep(pxPerYear) {
+    for (const k of [1, 2, 5, 10]) if (pxPerYear * k >= 34) return k;
+    return 20;
+}
+
+// ---- Notes (interpretive notes on periods, stored via fzlogdata-cgi.py) ----
+
+const NOTES_API = '/cgi-bin/fzlogdata-cgi.py';
+const NOTE_FILL = 'rgba(235,130,30,0.13)';
+const NOTE_EDGE = 'rgba(235,130,30,0.75)';
+let notes = []; // { id, from, to, text, n, tFrom, tTo }
+
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+}
+function setNotes(list) {
+    notes = (list || []).filter(n => n && /^[0-9]{8}$/.test(n.from || '')).map(n => {
+        const tFrom = parseYmd(n.from);
+        const tTo = (n.to && /^[0-9]{8}$/.test(n.to)) ? parseYmd(n.to) : tFrom;
+        return { id: n.id, from: n.from, to: n.to || '', text: n.text || '', tFrom: tFrom, tTo: Math.max(tFrom, tTo) };
+    });
+    notes.sort((a, b) => a.tFrom - b.tFrom || a.tTo - b.tTo);
+    notes.forEach((n, i) => { n.n = i + 1; });
+}
+function notesOverlapping(t0, t1) {
+    return notes.filter(n => n.tFrom <= t1 && n.tTo >= t0);
+}
+function notesTooltip(list) {
+    if (!list.length) return '';
+    let html = '';
+    for (const n of list) {
+        const text = n.text.length > 160 ? n.text.slice(0, 157) + '...' : n.text;
+        html += '<br><span style="color:#f0a050">[' + n.n + ']</span> ' + escapeHtml(text);
+    }
+    return '<div style="white-space:normal;max-width:420px">' + html + '</div>';
+}
+function noteRange(n) {
+    return n.to ? prettyDate(n.tFrom) + ' to ' + prettyDate(n.tTo) : prettyDate(n.tFrom);
+}
+
+// ---- Month charts ----
+
+const NOTE_ROWS = 2, NOTE_ROW_H = 13;
+
+// Each month chart: one bar per month, the same x axis, note bands behind the bars.
+const monthCharts = [
+    {
+        canvas: document.getElementById('tl-months'),
+        yMax: 100,
+        ticks: [0, 50, 100],
+        tickLabel: v => v + '%',
+        value: mo => mo.n ? 100 * mo.logged / mo.n : 0,
+        geom: null,
+    },
+    {
+        canvas: document.getElementById('tl-hours'),
+        yMax: 24,
+        ticks: [0, 8, 16, 24],
+        tickLabel: v => v + ' h',
+        value: mo => mo.logged ? mo.m / 60 / mo.logged : 0,
+        geom: null,
+    },
+];
+
+function monthIndexOf(t) {
+    const d = new Date(t);
+    return (d.getUTCFullYear() - firstYear) * 12 + d.getUTCMonth();
+}
+
+function drawMonthChart(chart) {
+    const H = 190, TOP = 4 + NOTE_ROWS * NOTE_ROW_H, BOTTOM = 22;
+    const { ctx, w } = setupCanvas(chart.canvas, H);
+    const plotW = w - LEFT - 4;
+    const plotH = H - TOP - BOTTOM;
+    const bw = plotW / months.length;
+    const dark = surfaceIsDark();
+    const ink = textColor();
+    const barColor = dark ? '#519ced' : '#2370cd';
+
+    // Note bands (behind everything else), with numbered labels above the plot.
+    ctx.font = '10px sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const rowEnd = new Array(NOTE_ROWS).fill(-Infinity);
+    for (const n of notes) {
+        const i0 = monthIndexOf(n.tFrom), i1 = monthIndexOf(n.tTo);
+        if (i1 < 0 || i0 >= months.length) continue;
+        const x0 = LEFT + Math.max(0, i0) * bw;
+        const x1 = LEFT + Math.min(months.length, i1 + 1) * bw;
+        ctx.fillStyle = NOTE_FILL;
+        ctx.fillRect(x0, TOP, x1 - x0, plotH);
+        ctx.fillStyle = NOTE_EDGE;
+        ctx.fillRect(Math.round(x0), TOP - 2, 1, plotH + 2);
+        const label = '[' + n.n + ']';
+        const lw = ctx.measureText(label).width;
+        let row = rowEnd.findIndex(end => x0 >= end + 3);
+        if (row < 0) row = rowEnd.indexOf(Math.min(...rowEnd));
+        rowEnd[row] = x0 + 2 + lw;
+        ctx.fillStyle = ink;
+        ctx.fillText(label, x0 + 2, 2 + row * NOTE_ROW_H);
+    }
+
+    // Grid and y labels
+    ctx.font = '11px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    for (const v of chart.ticks) {
+        const y = TOP + plotH * (1 - v / chart.yMax);
+        ctx.strokeStyle = 'rgba(128,128,128,' + (v === 0 ? 0.6 : 0.25) + ')';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(LEFT, Math.round(y) + 0.5);
+        ctx.lineTo(LEFT + plotW, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.75;
+        ctx.fillText(chart.tickLabel(v), LEFT - 6, y);
+        ctx.globalAlpha = 1;
+    }
+
+    // Bars
+    const gap = bw >= 4 ? 1 : 0;
+    ctx.fillStyle = barColor;
+    months.forEach((mo, i) => {
+        if (mo.logged === 0) return;
+        const v = Math.min(chart.yMax, chart.value(mo));
+        const x = LEFT + i * bw;
+        const bh = Math.max(1, v / chart.yMax * plotH);
+        ctx.fillRect(x, TOP + plotH - bh, Math.max(1, bw - gap), bh);
+    });
+
+    // Year labels
+    const step = yearStep(bw * 12);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    months.forEach((mo, i) => {
+        if (mo.mo !== 0 || (mo.y % step) !== 0) return;
+        const x = LEFT + i * bw;
+        ctx.fillRect(Math.round(x), TOP + plotH, 1, 4);
+        ctx.fillText(String(mo.y), x + 2, TOP + plotH + 5);
+    });
+    ctx.globalAlpha = 1;
+
+    chart.geom = { bw: bw, top: TOP, plotH: plotH };
+}
+
+function monthAt(chart, ev) {
+    if (!chart.geom) return null;
+    const r = chart.canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left - LEFT;
+    const y = ev.clientY - r.top;
+    if (x < 0 || y < 0 || y > chart.geom.top + chart.geom.plotH + 4) return null;
+    const i = Math.floor(x / chart.geom.bw);
+    return (i >= 0 && i < months.length) ? months[i] : null;
+}
+
+function monthEnd(mo) {
+    return Date.UTC(mo.y, mo.mo + 1, 1) - DAY_MS;
+}
+
+for (const chart of monthCharts) {
+    chart.canvas.addEventListener('mousemove', ev => {
+        const mo = monthAt(chart, ev);
+        if (!mo) { hideTooltip(); chart.canvas.style.cursor = 'default'; return; }
+        chart.canvas.style.cursor = mo.logged ? 'pointer' : 'default';
+        showTooltip(ev, '<b>' + MONTH_NAMES[mo.mo] + ' ' + mo.y + '</b><br>' +
+            mo.logged + ' of ' + mo.n + ' days with Log (' + Math.round(100 * mo.logged / mo.n) + '%)<br>' +
+            fmtHours(mo.m) + ' h logged' + (mo.logged ? ', ' + (mo.m / 60 / mo.logged).toFixed(1) + ' h per day with Log' : '') +
+            '<br>' + mo.c + ' chunks started' +
+            notesTooltip(notesOverlapping(mo.t, monthEnd(mo))));
+    });
+    chart.canvas.addEventListener('mouseleave', hideTooltip);
+    chart.canvas.addEventListener('click', ev => {
+        const mo = monthAt(chart, ev);
+        if (!mo) return;
+        if (ev.shiftKey) { pickForNote(mo.t, monthEnd(mo)); return; }
+        if (mo.logged) window.open(logURL(mo.t, mo.n), '_blank');
+    });
+}
+
+function drawMonths() {
+    for (const chart of monthCharts) drawMonthChart(chart);
+}
+
+// ---- Day grid: one row per year ----
+
+const dayCanvas = document.getElementById('tl-days');
+const measureSel = document.getElementById('tl-measure');
+let dayGeom = null;
+
+function binOf(value, edges) {
+    let b = 0;
+    while (b < edges.length && value >= edges[b]) b++;
+    return b;
+}
+
+function drawLegend() {
+    const ramp = surfaceIsDark() ? RAMP_DARK : RAMP_LIGHT;
+    const spec = BINS[measureSel.value];
+    let html = '<span><span class="tl-swatch" style="background:' + NO_LOG + '"></span>no Log</span>';
+    spec.labels.forEach((lab, i) => {
+        html += '<span><span class="tl-swatch" style="background:' + ramp[i] + '"></span>' + lab + '</span>';
+    });
+    document.getElementById('tl-legend').innerHTML = html;
+}
+
+function drawDays() {
+    const TOP = 16, nYears = lastYear - firstYear + 1;
+    const cw = (dayCanvas.parentElement.clientWidth - LEFT - 4) / 366;
+    const ROW = Math.max(12, Math.min(22, Math.round(cw * 2.5))); // taller rows on wide windows
+    const H = TOP + nYears * ROW + 4;
+    const { ctx, w } = setupCanvas(dayCanvas, H);
+    const ramp = surfaceIsDark() ? RAMP_DARK : RAMP_LIGHT;
+    const spec = BINS[measureSel.value];
+    const ink = textColor();
+
+    // Month labels along the top (positions of a non-leap year)
+    ctx.font = '11px sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.75;
+    for (let mo = 0; mo < 12; mo++) {
+        const doy = Math.round((Date.UTC(2001, mo, 1) - Date.UTC(2001, 0, 1)) / DAY_MS);
+        ctx.fillText(MONTH_NAMES[mo], LEFT + doy * cw + 1, 0);
+    }
+    // Year labels
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let y = firstYear; y <= lastYear; y++) {
+        ctx.fillText(String(y), LEFT - 6, TOP + (y - firstYear) * ROW + (ROW - 2) / 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // Cells
+    for (const d of days) {
+        const x = LEFT + d.doy * cw;
+        const y = TOP + (d.y - firstYear) * ROW;
+        if (d.logged) {
+            ctx.fillStyle = ramp[binOf(spec.value(d), spec.edges)];
+        } else {
+            ctx.fillStyle = NO_LOG;
+        }
+        ctx.fillRect(x, y, Math.max(1, cw - (cw >= 4 ? 1 : 0)) + (cw < 4 ? 0.5 : 0), ROW - 2);
+    }
+
+    dayGeom = { cw: cw, top: TOP, row: ROW };
+}
+
+function dayAt(ev) {
+    if (!dayGeom) return null;
+    const r = dayCanvas.getBoundingClientRect();
+    const x = ev.clientX - r.left - LEFT;
+    const y = ev.clientY - r.top - dayGeom.top;
+    if (x < 0 || y < 0) return null;
+    const yr = firstYear + Math.floor(y / dayGeom.row);
+    const doy = Math.floor(x / dayGeom.cw);
+    if (yr > lastYear || doy > 365) return null;
+    const t = Date.UTC(yr, 0, 1) + doy * DAY_MS;
+    if (new Date(t).getUTCFullYear() !== yr || t > tToday) return null;
+    const i = Math.round((t - tStart) / DAY_MS);
+    return days[i] || null;
+}
+
+const dayHover = document.getElementById('tl-dayhover');
+function showDayHover(d) {
+    const pad = 2;
+    dayHover.style.left = (LEFT + d.doy * dayGeom.cw - pad) + 'px';
+    dayHover.style.top = (dayGeom.top + (d.y - firstYear) * dayGeom.row - pad) + 'px';
+    dayHover.style.width = (Math.max(1, dayGeom.cw) + 2 * pad) + 'px';
+    dayHover.style.height = (dayGeom.row - 2 + 2 * pad) + 'px';
+    dayHover.style.display = 'block';
+}
+
+dayCanvas.addEventListener('mousemove', ev => {
+    const d = dayAt(ev);
+    if (!d) { hideTooltip(); dayHover.style.display = 'none'; dayCanvas.style.cursor = 'default'; return; }
+    showDayHover(d);
+    dayCanvas.style.cursor = d.logged ? 'pointer' : 'default';
+    let html = '<b>' + prettyDate(d.t, true) + '</b><br>';
+    if (d.logged) {
+        html += fmtHours(d.m) + ' h logged, ' + d.c + ' chunk' + (d.c === 1 ? '' : 's') + ' started';
+    } else {
+        const g = gaps.find(g => d.t >= g.from && d.t <= g.to);
+        html += 'no Log';
+        if (g) html += '<br>' + (g.before ? 'before the first Log chunk, ' : 'gap of ') + g.n.toLocaleString() + ' day' + (g.n === 1 ? '' : 's') +
+            (g.before ? '' : ': ' + prettyDate(g.from) + ' to ' + prettyDate(g.to));
+    }
+    html += notesTooltip(notesOverlapping(d.t, d.t));
+    showTooltip(ev, html);
+});
+dayCanvas.addEventListener('mouseleave', () => { hideTooltip(); dayHover.style.display = 'none'; });
+dayCanvas.addEventListener('click', ev => {
+    const d = dayAt(ev);
+    if (!d) return;
+    if (ev.shiftKey) { pickForNote(d.t, 0); return; }
+    if (d.logged) window.open(logURL(d.t, 1), '_blank');
+});
+measureSel.addEventListener('change', () => { drawLegend(); drawDays(); });
+
+// ---- Years table ----
+
+{
+    let html = '<thead><tr><th>Year</th><th>Days with Log</th><th>Share of days</th><th>Hours logged</th>' +
+        '<th>Hours per day with Log</th><th>Chunks</th><th>Longest gap (days)</th></tr></thead><tbody>';
+    for (const yr of years) {
+        html += '<tr><td>' + yr.y + '</td><td>' + yr.logged + ' of ' + yr.n + '</td><td>' +
+            (yr.n ? Math.round(100 * yr.logged / yr.n) : 0) + '%</td><td>' + fmtHours(yr.m) + '</td><td>' +
+            (yr.logged ? (yr.m / 60 / yr.logged).toFixed(1) : '') + '</td><td>' + yr.c.toLocaleString() +
+            '</td><td>' + yr.longest + '</td></tr>';
+    }
+    html += '</tbody>';
+    document.getElementById('tl-years').innerHTML = html;
+}
+
+// ---- Gaps table ----
+
+const minGapInput = document.getElementById('tl-mingap');
+function drawGaps() {
+    const minGap = Math.max(1, parseInt(minGapInput.value, 10) || 1);
+    const shown = gaps.filter(g => g.n >= minGap);
+    let html = '<thead><tr><th>From</th><th>To</th><th>Days</th><th>Weeks</th><th>Log around it</th></tr></thead><tbody>';
+    for (const g of shown) {
+        let around = '';
+        if (g.before) {
+            around = 'before the first Log chunk';
+        } else {
+            around = '<a href="' + logURL(g.from - DAY_MS, 1) + '" target="_blank">day before</a>';
+            if (!g.ongoing) around += ' &middot; <a href="' + logURL(g.to + DAY_MS, 1) + '" target="_blank">day after</a>';
+            else around += ' &middot; ongoing';
+        }
+        html += '<tr><td>' + prettyDate(g.from) + '</td><td>' + prettyDate(g.to) + '</td><td>' + g.n.toLocaleString() +
+            '</td><td>' + (g.n / 7).toFixed(1) + '</td><td>' + around + '</td></tr>';
+    }
+    html += '</tbody>';
+    document.getElementById('tl-gaps').innerHTML = html;
+    const total = shown.filter(g => !g.before).reduce((a, g) => a + g.n, 0);
+    document.getElementById('tl-gapcount').textContent = shown.length + ' gap(s), ' + total.toLocaleString() +
+        ' days without Log in them since the first chunk.';
+}
+minGapInput.addEventListener('input', drawGaps);
+
+// ---- Notes list and form ----
+
+const notesTable = document.getElementById('tl-notes');
+const notesStatus = document.getElementById('tl-notes-status');
+const noteForm = document.getElementById('tl-noteform');
+const noteFrom = document.getElementById('tl-note-from');
+const noteTo = document.getElementById('tl-note-to');
+const noteText = document.getElementById('tl-note-text');
+const noteSave = document.getElementById('tl-note-save');
+const noteCancel = document.getElementById('tl-note-cancel');
+const noteMsg = document.getElementById('tl-note-msg');
+let editingId = '';
+
+function ymdToInput(s) { return s ? s.slice(0,4) + '-' + s.slice(4,6) + '-' + s.slice(6,8) : ''; }
+function inputToYmd(s) { return s ? s.replace(/-/g, '') : ''; }
+
+function renderNotes() {
+    if (!notes.length) {
+        notesTable.innerHTML = '';
+        notesStatus.textContent = 'No notes yet.';
+        return;
+    }
+    notesStatus.textContent = '';
+    notesTable.innerHTML = '<thead><tr><th>#</th><th>Period</th><th>Days</th><th>Note</th><th></th></tr></thead>';
+    const tbody = document.createElement('tbody');
+    for (const n of notes) {
+        const tr = document.createElement('tr');
+        const cells = [
+            '[' + n.n + ']',
+            noteRange(n),
+            String(Math.round((n.tTo - n.tFrom) / DAY_MS) + 1),
+        ];
+        for (const c of cells) {
+            const td = document.createElement('td');
+            td.textContent = c;
+            tr.appendChild(td);
+        }
+        const tdText = document.createElement('td');
+        tdText.className = 'tl-notetext';
+        tdText.textContent = n.text;
+        tr.appendChild(tdText);
+        const tdAct = document.createElement('td');
+        tdAct.className = 'tl-noteactions';
+        const edit = document.createElement('a');
+        edit.href = '#tl-noteform';
+        edit.textContent = 'edit';
+        edit.addEventListener('click', () => startEdit(n));
+        const del = document.createElement('a');
+        del.href = '#';
+        del.textContent = 'delete';
+        del.addEventListener('click', ev => { ev.preventDefault(); deleteNote(n); });
+        tdAct.appendChild(edit);
+        tdAct.appendChild(document.createTextNode(' · '));
+        tdAct.appendChild(del);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+    }
+    notesTable.appendChild(tbody);
+}
+
+function notesChanged(list) {
+    setNotes(list);
+    renderNotes();
+    drawAll();
+}
+
+function startEdit(n) {
+    editingId = n.id;
+    noteFrom.value = ymdToInput(n.from);
+    noteTo.value = ymdToInput(n.to);
+    noteText.value = n.text;
+    document.getElementById('tl-noteform-title').textContent = 'Edit note [' + n.n + ']';
+    noteSave.textContent = 'Save changes';
+    noteCancel.style.display = '';
+    noteMsg.textContent = '';
+    noteText.focus();
+}
+
+function resetForm() {
+    editingId = '';
+    noteForm.reset();
+    document.getElementById('tl-noteform-title').textContent = 'Add a note';
+    noteSave.textContent = 'Add note';
+    noteCancel.style.display = 'none';
+}
+noteCancel.addEventListener('click', () => { resetForm(); noteMsg.textContent = ''; });
+
+async function notesPost(fields) {
+    const resp = await fetch(NOTES_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields).toString(),
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const res = await resp.json();
+    if (!res.ok) throw new Error(res.error || 'request failed');
+    return res.notes;
+}
+
+noteForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    noteSave.disabled = true;
+    noteMsg.textContent = 'Saving...';
+    try {
+        const list = await notesPost({
+            timeline_notes: 'save',
+            id: editingId,
+            from: inputToYmd(noteFrom.value),
+            to: inputToYmd(noteTo.value),
+            text: noteText.value,
+        });
+        resetForm();
+        notesChanged(list);
+        noteMsg.textContent = 'Saved.';
+    } catch (e) {
+        noteMsg.textContent = 'Not saved: ' + e.message;
+    } finally {
+        noteSave.disabled = false;
+    }
+});
+
+async function deleteNote(n) {
+    if (!confirm('Delete note [' + n.n + '] (' + noteRange(n) + ')?')) return;
+    try {
+        const list = await notesPost({ timeline_notes: 'delete', id: n.id });
+        if (editingId === n.id) resetForm();
+        notesChanged(list);
+        noteMsg.textContent = 'Deleted.';
+    } catch (e) {
+        noteMsg.textContent = 'Not deleted: ' + e.message;
+    }
+}
+
+// Shift-click a day or a month to fill in the note period: the first click sets From,
+// the next sets To.
+function pickForNote(t0, t1) {
+    if (!noteFrom.value || noteTo.value) {
+        noteFrom.value = ymdToInput(ymdKey(t0));
+        noteTo.value = (t1 && t1 !== t0) ? ymdToInput(ymdKey(t1)) : '';
+    } else {
+        const tFromCur = parseYmd(inputToYmd(noteFrom.value));
+        const tEnd = t1 || t0;
+        if (tEnd < tFromCur) {
+            noteTo.value = noteFrom.value;
+            noteFrom.value = ymdToInput(ymdKey(t0));
+        } else {
+            noteTo.value = ymdToInput(ymdKey(tEnd));
+        }
+    }
+    noteMsg.textContent = 'Period picked: ' + noteFrom.value + (noteTo.value ? ' to ' + noteTo.value : '') + '.';
+}
+
+async function loadNotes() {
+    notesStatus.textContent = 'Loading notes...';
+    try {
+        const resp = await fetch(NOTES_API + '?timeline_notes=get', { cache: 'no-store' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const res = await resp.json();
+        if (!res.ok) throw new Error(res.error || 'request failed');
+        notesChanged(res.notes);
+    } catch (e) {
+        notesStatus.textContent = 'Could not load notes: ' + e.message;
+    }
+}
+
+// ---- Draw, and redraw on resize or theme change ----
+
+function drawAll() {
+    drawMonths();
+    drawLegend();
+    drawDays();
+}
+drawAll();
+drawGaps();
+renderNotes();
+loadNotes();
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(drawAll, 100);
+});
+new MutationObserver(drawAll).observe(document.body, { attributes: true, attributeFilter: ['data-theme', 'style', 'class'] });
+
+})();
+</script>
+</body>
+</html>

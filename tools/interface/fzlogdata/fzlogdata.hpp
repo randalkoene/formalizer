@@ -28,6 +28,7 @@ enum flow_options {
     flow_unknown = 0, /// no recognized request
     flow_integrity_issues = 1,     /// request: collect possible Log integrity issues
     flow_chunk_time_data = 2,      /// request: get time data for list of Log chunks
+    flow_timeline = 3,             /// request: per-day Log coverage over the whole Log
     flow_NUMoptions
 };
 
@@ -82,6 +83,8 @@ struct fzlogdata: public formalizer_standard_program {
     std::unique_ptr<Log> log;
 
     bool collect_LogIssues();
+
+    bool collect_Log_timeline();
 
 };
 

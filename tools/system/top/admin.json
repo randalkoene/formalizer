@@ -143,6 +143,10 @@
         "Full Issues Inspection" : {
             "url" : "cgi-bin/fzlogdata-cgi.py?full=true",
             "window" : "_blank"
+        },
+        "Log Timeline" : {
+            "url" : "/cgi-bin/fzlogdata-cgi.py?timeline=true",
+            "window" : "_blank"
         }
     },
     "Backups: " : {

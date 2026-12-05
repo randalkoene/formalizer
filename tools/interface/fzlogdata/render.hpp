@@ -21,4 +21,6 @@ bool render_integrity_issues(LogIssues & logissues);
 
 bool render_Log_time_data();
 
+bool render_Log_timeline(const std::string & timeline_json);
+
 #endif // __RENDER_HPP

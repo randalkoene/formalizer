@@ -14,6 +14,7 @@
 
 // std
 //#include <iostream>
+#include <map>
 
 // core
 #include "error.hpp"
@@ -41,8 +42,8 @@ fzlogdata fzld;
  * For `add_usage_top`, add command line option usage format specifiers.
  */
 fzlogdata::fzlogdata() : formalizer_standard_program(false), config(*this), ga(*this, add_option_args, add_usage_top) {
-    add_option_args += "IF:o:C:";
-    add_usage_top += " [-I] [-C <csv-log-chunks-list>] [-F <raw|txt|html|json>] [-o <outputfile>]";
+    add_option_args += "ITF:o:C:";
+    add_usage_top += " [-I|-T] [-C <csv-log-chunks-list>] [-F <raw|txt|html|json>] [-o <outputfile>]";
     usage_head.push_back(
         "Log data gathering, inspection, analysis tool.\n"
         "This tool is used to parse the Log to gather information within\n"
@@ -58,6 +59,8 @@ fzlogdata::fzlogdata() : formalizer_standard_program(false), config(*this), ga(*
 void fzlogdata::usage_hook() {
     ga.usage_hook();
     FZOUT("    -I collect possible integrity issues in Log.\n"
+          "    -T timeline of Log coverage: time logged and chunks started on\n"
+          "       each day of the whole Log (html page, or json for -F json/raw/txt).\n"
           "    -C get time data for every Log chunk in the list.\n"
           "    -F format of most recent Log data:\n"
           "       raw, txt, json, html (default)\n"
@@ -99,6 +102,11 @@ bool fzlogdata::options_hook(char c, std::string cargs) {
 
     case 'I': {
         flowcontrol = flow_integrity_issues;
+        return true;
+    }
+
+    case 'T': {
+        flowcontrol = flow_timeline;
         return true;
     }
 
@@ -204,6 +212,105 @@ bool fzlogdata::collect_LogIssues() {
     return render_integrity_issues(logissues);
 }
 
+struct day_tally {
+    time_t seconds = 0;     ///< Logged time that falls within the day.
+    unsigned int chunks = 0; ///< Log chunks that began on the day.
+};
+
+/**
+ * Add the time from t_start to t_end to the days it falls in, split at
+ * local midnight.
+ */
+void add_logged_time(std::map<std::string, day_tally> & days, time_t t_start, time_t t_end) {
+    time_t t = t_start;
+    while (t < t_end) {
+        time_t t_nextday = time_add_day(day_start_time(t), 1);
+        if (t_nextday <= t) { // Guard against a stuck loop (should not happen).
+            t_nextday = t + 86400;
+        }
+        time_t t_segend = (t_end < t_nextday) ? t_end : t_nextday;
+        days[DateStampYmd(t)].seconds += (t_segend - t);
+        t = t_segend;
+    }
+}
+
+/**
+ * Load all Log chunks (without entries) and tally, for each local calendar
+ * day, how much logged time falls in it and how many chunks began on it.
+ * The result is rendered as a JSON object (or an HTML page that embeds it).
+ * 
+ * - An open newest chunk counts until now.
+ * - Other unclosed chunks, and chunks that close before they open, count
+ *   as chunks started but add no time.
+ * - Close times in the future are capped at now.
+ */
+bool fzlogdata::collect_Log_timeline() {
+    Log_filter allchunks;
+    allchunks.chunks_only = true;
+    log = ga.request_Log_excerpt(allchunks);
+    if (!log) {
+        return standard_error("Loading of Log chunks failed.", __func__);
+    }
+
+    time_t t_now = ActualTime();
+    std::map<std::string, day_tally> days;
+    unsigned long unclosed = 0;
+    unsigned long inverted = 0;
+
+    auto & chunks = log->get_Chunks();
+    for (auto it = chunks.begin(); it != chunks.end(); ++it) {
+        const Log_chunk * chunk = it->second.get();
+        if (!chunk) continue;
+
+        time_t t_open = chunk->get_open_time();
+        days[DateStampYmd(t_open)].chunks++;
+
+        time_t t_close = chunk->get_close_time();
+        if (chunk->is_open()) {
+            if (std::next(it) != chunks.end()) {
+                unclosed++;
+                continue;
+            }
+            t_close = t_now;
+        }
+        if (t_close > t_now) {
+            t_close = t_now;
+        }
+        if (t_close < t_open) {
+            inverted++;
+            continue;
+        }
+        add_logged_time(days, t_open, t_close);
+    }
+
+    std::string json;
+    json.reserve(64 + days.size()*24);
+    json += "{\"generated\":\"" + TimeStampYmdHM(t_now) + '"';
+    json += ",\"oldest\":\"" + (log->num_Chunks() > 0 ? TimeStampYmdHM(log->oldest_chunk_t()) : std::string("")) + '"';
+    json += ",\"newest\":\"" + (log->num_Chunks() > 0 ? TimeStampYmdHM(log->newest_chunk_t()) : std::string("")) + '"';
+    json += ",\"num_chunks\":" + std::to_string(log->num_Chunks());
+    json += ",\"unclosed\":" + std::to_string(unclosed);
+    json += ",\"inverted\":" + std::to_string(inverted);
+    json += ",\"days\":[";
+    bool first = true;
+    for (const auto & [daystamp, tally] : days) {
+        if (!first) json += ',';
+        first = false;
+        // [ "YYYYmmdd", minutes logged, chunks started ]
+        json += "[\"" + daystamp + "\"," + std::to_string((tally.seconds + 30) / 60) + ',' + std::to_string(tally.chunks) + ']';
+    }
+    json += "]}\n";
+
+    return render_Log_timeline(json);
+}
+
+bool Log_timeline() {
+    if (!fzld.collect_Log_timeline()) {
+        return standard_error("Failed collect_Log_timeline.", __func__);
+    }
+    return true;
+}
+
 bool integrity_issues() {
     if (!fzld.collect_LogIssues()) {
         return standard_error("Failed collect_LogIssues.", __func__);
@@ -233,6 +340,10 @@ int main(int argc, char *argv[]) {
 
     case flow_integrity_issues: {
         return standard_exit(integrity_issues(), "Log integrity issues collected.\n", exit_file_error, "Unable to collect Log integrity issues", __func__);
+    }
+
+    case flow_timeline: {
+        return standard_exit(Log_timeline(), "Log timeline collected.\n", exit_file_error, "Unable to collect Log timeline", __func__);
     }
 
     case flow_chunk_time_data: {

@@ -45,6 +45,7 @@ enum template_id_enum: unsigned int {
     Log_data_chunk_TXT_temp,
     Log_data_chunk_HTML_temp,
     Log_data_chunk_JSON_temp,
+    Log_timeline_HTML_temp,
     NUM_temp
 };
 
@@ -61,6 +62,7 @@ const std::vector<std::string> template_ids = {
     "Log_data_chunk_template.txt",
     "Log_data_chunk_template.html",
     "Log_data_chunk_template.json",
+    "Log_timeline_template.html",
 };
 
 const std::map<data_format, template_id_enum> integrity_format_to_template_map = {
@@ -197,4 +199,27 @@ bool render_Log_time_data() {
         FZOUT(chunk->get_tbegin_str()+": "+std::to_string(chunk->duration_minutes())+'\n');
     }
     return true;
+}
+
+/**
+ * Render the Log timeline. For html, the timeline JSON is embedded in a page
+ * that draws it. For other formats, the JSON itself is the output.
+ */
+bool render_Log_timeline(const std::string & timeline_json) {
+    std::string rendered;
+    if (fzld.format == data_format_html) {
+        std::map<std::string, std::string> timeline_map = {
+            { "timeline-json", timeline_json },
+        };
+        rendered.reserve(timeline_json.size() + 64*1024);
+        if (!env.fill_template_from_map(
+                template_path_from_id(Log_timeline_HTML_temp),
+                timeline_map,
+                rendered)) {
+            return standard_error("Failed to render Log timeline page.", __func__);
+        }
+    } else {
+        rendered = timeline_json;
+    }
+    return send_rendered_to_output(rendered);
 }

@@ -457,7 +457,9 @@ it can see and records what is disclosed. Changes are only proposed, and applied
 - **Graph Condition:** problematic target dates, Nodes without superiors,
   self-referential Nodes, integrity, Lost and Found, active repeated Nodes, oldest active
   Nodes, Nodes balance.
-- **Log Condition:** full Log issues inspection
+- **Log Condition:** full Log issues inspection, and the Log Timeline (which days, from
+  1999 to now, have Log and which do not, hours logged per day, the gaps, and your own
+  notes on periods of that history, kept in `/var/www/webdata/formalizer/log_timeline_notes.json`)
   ([fzlogdata](https://github.com/randalkoene/formalizer/blob/master/tools/interface/fzlogdata/README.md)).
 - **Backups:** the regular full backup Node, duplicating/restoring the account, and
   set-up and replication of the System environment (see [III.4](#iii4-backups) and
