@@ -15,7 +15,8 @@
 # Formalizer" for the conventions:
 #   @MEMBER: supervisor=<name> start=<YYYYmm[dd]> [end=<YYYYmm[dd]> handoff=no|scheduled|done|n/a
 #            after=continuing|volunteer|staff|left|quit|? contact=yes|no|?]@
-#   (end, handoff, after and contact are for interns; ? means not known yet)
+#   (handoff and after are for interns only, so they mark a former intern; end and contact
+#   may be set for anyone who has left; ? means not known yet)
 #   Optional: main=<cluster Node ID> (the person's main project, at most one) and
 #   short=<display name> (spaces written as _), used by team_drawing.py.
 #   Each cluster Node may carry @LABEL: <short display label>@, and its category is a
@@ -99,6 +100,11 @@ def parse_member(text: str) -> dict:
             k, v = pair.split('=', 1)
             fields[k.strip()] = v.strip()
     return fields
+
+
+def is_former_intern(m: dict) -> bool:
+    """A former intern: their @MEMBER line has the intern-only keys handoff= or after=."""
+    return bool(m) and ('handoff' in m or 'after' in m)
 
 
 def parse_ymd(s: str, end_of_month: bool = False):
@@ -277,7 +283,7 @@ def attention(p: dict, today: date, quiet_days: int, soon_days: int) -> list:
             flags.append(f'ends {end.isoformat()}, handoff not scheduled')
         if handoff == '?' and m:
             flags.append('handoff state missing')
-    if cat == 'team-alumni' and 'end' in m:  # a former intern
+    if cat == 'team-alumni' and is_former_intern(m):
         if m.get('after', '?') == '?':
             flags.append('after= unknown')
         if handoff in ('no', 'scheduled', '?'):

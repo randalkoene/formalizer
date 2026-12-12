@@ -16,14 +16,17 @@
 #   - the clusters: dependencies of CCF-ACTIVITY-CLUSTERS, shown by their @LABEL: ...@
 #     and grouped by category: a superior Node with @CATEGORY: <name> order=<n>@;
 #   - the Connected Alumni column: people on team-alumni with contact=yes (green if
-#     they were interns, i.e. their @MEMBER line has end=);
+#     they were interns, i.e. their @MEMBER line has handoff= or after=, the intern-only keys);
 #   - a red star marks the newest team member(s): the latest start= among active people.
 #
 # Command line:
-#   team_drawing.py [-o <output base>] [--aspect W:H] [--no-png] [--data <file>] [--dump-data <file>]
+#   team_drawing.py [-o <output base>] [--layout tall|wide] [--aspect W:H] [--no-png]
+#                   [--data <file>] [--dump-data <file>]
 #
 #   Writes <output base>.svg and, with Inkscape or ImageMagick, <output base>.png
-#   (default output base: ./team_activities). --aspect 16:9 widens the line areas so
+#   (default output base: ./team_activities). --layout wide puts the categories in two
+#   columns of project boxes and the people in two columns per side, which gives a shorter
+#   picture with larger boxes on a slide. --aspect 16:9 widens the line areas so
 #   the picture fills a slide of that shape. Also prints a short check list: people
 #   without a main project, a main= that is not one of their clusters, clusters
 #   without a category.
@@ -98,7 +101,7 @@ def prepare(data: dict) -> dict:
             p['main'] = main if main in p['cluster_ids'] else None
             active.append(p)
         elif p['nnls'] == ['team-alumni'] and p['member'].get('contact') == 'yes':
-            p['intern'] = 'end' in p['member']
+            p['intern'] = 'handoff' in p['member'] or 'after' in p['member']
             p['main'] = None
             alumni.append(p)
     shown = active + alumni
@@ -180,7 +183,19 @@ def spaced(targets: list, pitch: float, top: float) -> list:
     return [v + shift for v in y]
 
 
-def layout(m: dict, aspect=None) -> dict:
+def split_groups(cat_keys: list, cats: dict, n: int) -> list:
+    """Categories in order, cut into n contiguous groups of about equal height."""
+    if n <= 1 or len(cat_keys) < 2:
+        return [cat_keys]
+    size = [len(cats[k]) * (PERSON_PITCH + PROJECT_GAP) + BAND_HEAD + BAND_PAD + BAND_GAP for k in cat_keys]
+    best = min(range(1, len(cat_keys)), key=lambda i: max(sum(size[:i]), sum(size[i:])))
+    return [cat_keys[:best], cat_keys[best:]]
+
+
+def layout(m: dict, aspect=None, wide=False) -> dict:
+    """tall: one column of project boxes, one column of people on each side.
+    wide: the categories in two columns of project boxes, two columns of people on each side,
+    and two alumni columns, for a shorter picture with larger boxes on a slide."""
     clusters, active = m['clusters'], m['active']
     cats = {}
     for c in clusters.values():
@@ -191,23 +206,25 @@ def layout(m: dict, aspect=None) -> dict:
     for c in clusters.values():
         c['lines'] = wrap(c['label'], PROJECT_W - 16, 15, bold=True)
         c['h'] = 12 + PROJECT_LINE_H * len(c['lines'])
-
-    n_side = (len(active) + 1) // 2
-    people_h = n_side * PERSON_PITCH
+    groups = split_groups(cat_keys, cats, 2 if wide else 1)
+    group_of = {c['id']: gi for gi, g in enumerate(groups) for k in g for c in cats[k]}
+    lanes = 2 if wide else 1
 
     def place_clusters(extra_gap=0.0):
-        y = MARGIN
-        bands = []
-        for k in cat_keys:
-            top = y
-            y += BAND_HEAD
-            for c in cats[k]:
-                c['y'] = y
-                y += c['h'] + PROJECT_GAP + extra_gap
-            y += BAND_PAD - PROJECT_GAP
-            bands.append({'key': k, 'top': top, 'bottom': y})
-            y += BAND_GAP
-        return bands, y - BAND_GAP
+        bands, bottoms = [], []
+        for gi, g in enumerate(groups):
+            y = MARGIN
+            for k in g:
+                top = y
+                y += BAND_HEAD
+                for c in cats[k]:
+                    c['y'] = y
+                    y += c['h'] + PROJECT_GAP + extra_gap
+                y += BAND_PAD - PROJECT_GAP
+                bands.append({'key': k, 'top': top, 'bottom': y, 'group': gi})
+                y += BAND_GAP
+            bottoms.append(y - BAND_GAP)
+        return bands, max(bottoms)
 
     def center(c):
         return c['y'] + c['h'] / 2
@@ -223,52 +240,99 @@ def layout(m: dict, aspect=None) -> dict:
         others = [center(clusters[c]) for c in p['cluster_ids'] if c != p['main']]
         return sum(others) / len(others) if others else target(p) or 0
 
+    def wide_side(p):
+        if p['main']:
+            return 'L' if group_of[p['main']] == 0 else 'R'
+        if p['cluster_ids']:
+            n0 = sum(1 for c in p['cluster_ids'] if group_of[c] == 0)
+            return 'L' if 2 * n0 >= len(p['cluster_ids']) else 'R'
+        return None
+
     for it in range(4):
         bands, col_bottom = place_clusters()
-        n_gaps = len(clusters)
-        if people_h + MARGIN > col_bottom and n_gaps:
-            bands, col_bottom = place_clusters((people_h + MARGIN - col_bottom) / n_gaps)
-        # Sides: walk the people in target order, alternating within each main project.
         order = sorted([p for p in active if target(p) is not None], key=lambda p: (target(p), secondary(p), p['label']))
         order += sorted([p for p in active if target(p) is None], key=lambda p: p['label'])
         left, right = [], []
         for p in order:
-            (left if len(left) <= len(right) else right).append(p)
-        bottom_t = col_bottom
-        for col, x_side in ((left, 'L'), (right, 'R')):
-            tg = [(target(p) if target(p) is not None else bottom_t) - PERSON_H / 2 for p in col]
-            ys = spaced(tg, PERSON_PITCH, MARGIN)
-            for p, y in zip(col, ys):
-                p['y'], p['side'] = y, x_side
-        # Reorder clusters within each category by where their people sit.
-        if it < 3:
+            side = wide_side(p) if wide else None
+            if side is None:  # tall: alternate, so each project has people on both sides
+                side = 'L' if len(left) <= len(right) else 'R'
+            (left if side == 'L' else right).append(p)
+        need = max(-(-len(left) // lanes), -(-len(right) // lanes)) * PERSON_PITCH + MARGIN
+        if need > col_bottom:
+            n_rows = max(sum(len(cats[k]) for k in g) for g in groups)
+            bands, col_bottom = place_clusters((need - col_bottom) / max(n_rows, 1))
+        for col, side in ((left, 'L'), (right, 'R')):
+            for lane in range(lanes):
+                members = col[lane::lanes]
+                tg = [(target(p) if target(p) is not None else col_bottom) - PERSON_H / 2 for p in members]
+                ys = spaced(tg, PERSON_PITCH, MARGIN)
+                if lanes > 1:
+                    # Snap to a grid, the outer lane half a row lower, so each outer person's
+                    # line can pass level through the gap between two inner boxes.
+                    off, prev, snapped = MARGIN + lane * PERSON_PITCH / 2, None, []
+                    for y in ys:
+                        y = off + max(0, round((y - off) / PERSON_PITCH)) * PERSON_PITCH
+                        if prev is not None and y < prev + PERSON_PITCH:
+                            y = prev + PERSON_PITCH
+                        snapped.append(y)
+                        prev = y
+                    ys = snapped
+                for p, y in zip(members, ys):
+                    p['y'], p['side'], p['lane'] = y, side, lane
+        if it < 3:  # reorder clusters within each category by where their people sit
             for k in cat_keys:
                 def bary(c):
                     ys = [p['y'] + PERSON_H / 2 for p in active if c['id'] in p['cluster_ids']]
                     return sum(ys) / len(ys) if ys else center(c)
                 cats[k].sort(key=bary)
 
-    height = max([col_bottom] + [p['y'] + PERSON_H for p in active]) + MARGIN
-    line_area = LINE_AREA
-    alumni_w = (ALUMNI_GAP + PERSON_W + 20) if m['alumni'] else 0
+    al_rows = len(m['alumni'])
+    alumni_bottom = 0 if wide else MARGIN + 34 + al_rows * PERSON_PITCH
+    height = max([col_bottom, alumni_bottom] + [p['y'] + PERSON_H for p in active]) + MARGIN
+    line_area = LINE_AREA if not wide else LINE_AREA * 2 / 3
+    lane_gap, group_gap = 14, 80
+    people_w = lanes * PERSON_W + (lanes - 1) * lane_gap
+    proj_w = len(groups) * PROJECT_W + (len(groups) - 1) * group_gap
+    alumni_w = (ALUMNI_GAP + PERSON_W) if m['alumni'] and not wide else 0
     legend_h = 70
-    width = 2 * MARGIN + 2 * PERSON_W + 2 * line_area + PROJECT_W + alumni_w
-    total_h = height + legend_h
+    width = 2 * MARGIN + 2 * people_w + 2 * line_area + proj_w + alumni_w
+    al_head_w = 170  # wide: the alumni go in rows under the diagram, after a "Connected Alumni:" label
+    per_row = max(1, int((width - 2 * MARGIN - al_head_w + lane_gap) // (PERSON_W + lane_gap)))
+    al_rows_wide = -(-len(m['alumni']) // per_row) if wide and m['alumni'] else 0
+    alumni_h = al_rows_wide * PERSON_PITCH + (16 if al_rows_wide else 0)
+    total_h = height + alumni_h + legend_h
     if aspect:
         want = total_h * aspect
         if want > width:
             line_area += (want - width) / 2
             width = want
-    x_left = MARGIN
-    x_proj = x_left + PERSON_W + line_area
-    x_right = x_proj + PROJECT_W + line_area
-    x_alumni = x_right + PERSON_W + ALUMNI_GAP
+    x_proj = MARGIN + people_w + line_area
+    x_groups = [x_proj + gi * (PROJECT_W + group_gap) for gi in range(len(groups))]
+    x_right = x_proj + proj_w + line_area
+    x_alumni = x_right + people_w + ALUMNI_GAP
+    for c in clusters.values():
+        c['x'] = x_groups[group_of[c['id']]]
+    for b in bands:
+        b['x'] = x_groups[b['group']]
     for p in active:
-        p['x'] = x_left if p['side'] == 'L' else x_right
+        p.pop('via', None)
+        if p['side'] == 'L':  # lane 0 is the inner one, next to the projects
+            p['x'] = MARGIN + (lanes - 1 - p['lane']) * (PERSON_W + lane_gap)
+            if p['lane'] > 0:
+                p['via'] = MARGIN + people_w + 10
+        else:
+            p['x'] = x_right + p['lane'] * (PERSON_W + lane_gap)
+            if p['lane'] > 0:
+                p['via'] = x_right - 10
     for i, p in enumerate(m['alumni']):
-        p['x'], p['y'] = x_alumni, MARGIN + 34 + i * PERSON_PITCH
-    return {'bands': bands, 'cats': cats, 'width': width, 'height': height, 'total_h': total_h,
-            'x_proj': x_proj, 'x_alumni': x_alumni}
+        if wide:
+            p['x'] = MARGIN + al_head_w + (i % per_row) * (PERSON_W + lane_gap)
+            p['y'] = height + 8 + (i // per_row) * PERSON_PITCH
+        else:
+            p['x'], p['y'] = x_alumni, MARGIN + 34 + i * PERSON_PITCH
+    return {'bands': bands, 'cats': cats, 'width': width, 'height': height + alumni_h, 'total_h': total_h,
+            'x_alumni': x_alumni, 'alumni_head': (MARGIN, height + 8 + PERSON_H / 2 + 5) if wide else None}
 
 
 # ------------------------------------------------------------------ SVG
@@ -293,21 +357,20 @@ def person_box(p) -> str:
            f'<text x="{p["x"] + PERSON_W / 2:.1f}" y="{p["y"] + PERSON_H / 2 + 5:.1f}" text-anchor="middle" '
            f'font-size="15">{esc(p["label"])}</text>')
     if p.get('newest'):
-        sx = p['x'] - 13 if p.get('side', 'L') == 'L' else p['x'] + PERSON_W + 13
-        out += star(sx, p['y'] + PERSON_H / 2)
+        out += star(p['x'] + 13, p['y'] + PERSON_H / 2, 8)
     return out
 
 
 def render_svg(m: dict, L: dict) -> str:
     clusters, active = m['clusters'], m['active']
     W, H = L['width'], L['total_h']
-    xp = L['x_proj']
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W:.0f}" height="{H:.0f}" viewBox="0 0 {W:.0f} {H:.0f}" '
          f'font-family="{FONT}">',
          f'<rect width="100%" height="100%" fill="{BACKGROUND}"/>']
     for b in L['bands']:
         name = b['key'][1]
         fill, stroke = CATEGORY_STYLE.get(name, OTHER_CATEGORY_STYLE)
+        xp = b['x']
         o.append(f'<rect x="{xp - 14:.1f}" y="{b["top"]:.1f}" width="{PROJECT_W + 28}" height="{b["bottom"] - b["top"]:.1f}" '
                  f'rx="8" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')
         o.append(f'<text x="{xp + PROJECT_W / 2:.1f}" y="{b["top"] + 19:.1f}" text-anchor="middle" font-size="16" '
@@ -329,14 +392,20 @@ def render_svg(m: dict, L: dict) -> str:
             for c in p['cluster_ids']:
                 if (c == p['main']) != blue:
                     continue
+                xp = clusters[c]['x']
                 if p['side'] == 'L':
                     x1, x2 = p['x'] + PERSON_W, xp
                 else:
                     x1, x2 = p['x'], xp + PROJECT_W
                 y1, y2 = p['y'] + PERSON_H / 2, attach[(p['id'], c)]
                 color, w = (MAIN_COLOR, 1.6) if blue else (OTHER_COLOR, 0.9)
-                o.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{color}" stroke-width="{w}"/>')
+                if 'via' in p:  # outer lane: level through the gap between inner boxes, then to the project
+                    o.append(f'<polyline points="{x1:.1f},{y1:.1f} {p["via"]:.1f},{y1:.1f} {x2:.1f},{y2:.1f}" fill="none" '
+                             f'stroke="{color}" stroke-width="{w}" stroke-linejoin="round"/>')
+                else:
+                    o.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{color}" stroke-width="{w}"/>')
     for c in clusters.values():
+        xp = c['x']
         o.append(f'<rect x="{xp:.1f}" y="{c["y"]:.1f}" width="{PROJECT_W}" height="{c["h"]}" rx="6" fill="{PROJECT_FILL}"/>')
         for i, line in enumerate(c['lines']):
             o.append(f'<text x="{xp + PROJECT_W / 2:.1f}" y="{c["y"] + 6 + 14 + i * PROJECT_LINE_H:.1f}" text-anchor="middle" '
@@ -344,8 +413,11 @@ def render_svg(m: dict, L: dict) -> str:
     for p in active:
         o.append(person_box(p))
     if m['alumni']:
-        o.append(f'<text x="{L["x_alumni"] + PERSON_W / 2:.1f}" y="{MARGIN + 18}" text-anchor="middle" font-size="15">'
-                 f'Connected Alumni:</text>')
+        if L['alumni_head']:
+            o.append(f'<text x="{L["alumni_head"][0]:.1f}" y="{L["alumni_head"][1]:.1f}" font-size="15">Connected Alumni:</text>')
+        else:
+            o.append(f'<text x="{L["x_alumni"] + PERSON_W / 2:.1f}" y="{MARGIN + 18}" text-anchor="middle" font-size="15">'
+                     f'Connected Alumni:</text>')
         for p in m['alumni']:
             o.append(person_box(p))
     # Legend
@@ -388,6 +460,9 @@ def main():
     ap = argparse.ArgumentParser(description='Draw the Team Member Activities diagram from the Formalizer.')
     ap.add_argument('-o', dest='out', default='team_activities', help='output base name (default: team_activities)')
     ap.add_argument('--aspect', help='widen to this width:height, e.g. 16:9 for a slide')
+    ap.add_argument('--layout', choices=('tall', 'wide'), default='tall',
+                    help='tall (default): one column of projects, one column of people per side; '
+                         'wide: two columns of each, a shorter picture with larger boxes')
     ap.add_argument('--no-png', action='store_true', help='write only the SVG')
     ap.add_argument('--data', help='draw from a JSON file written by --dump-data instead of the Formalizer')
     ap.add_argument('--dump-data', help='also write the data read from the Formalizer to this JSON file')
@@ -410,7 +485,7 @@ def main():
         with open(args.dump_data, 'w') as f:
             json.dump(data, f, indent=1)
     m = prepare(data)
-    L = layout(m, aspect)
+    L = layout(m, aspect, wide=args.layout == 'wide')
     svg_path, png_path = args.out + '.svg', args.out + '.png'
     with open(svg_path, 'w') as f:
         f.write(render_svg(m, L))
