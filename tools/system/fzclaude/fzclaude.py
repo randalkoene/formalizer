@@ -1675,6 +1675,14 @@ def cmd_show(args, cfg, scope):
     show_proposal(load_proposal(args.pid), OUT.p)
 
 
+def is_log_only(prop: dict) -> bool:
+    """True if every step is an fzlog step. Those leave the Graph, and therefore the scope, unchanged."""
+    steps = prop.get('steps')
+    return isinstance(steps, list) and bool(steps) and all(
+        isinstance(s, dict) and isinstance(s.get('argv'), list) and s['argv'] and s['argv'][0] == 'fzlog'
+        for s in steps)
+
+
 def cmd_apply(args, cfg):
     if BY_CLAUDE:
         fail('apply must be run by you, not by Claude.')
@@ -1685,7 +1693,10 @@ def cmd_apply(args, cfg):
         return print(f'Proposal {args.pid} marked declined.')
     if p['status'] != 'pending':
         fail(f"proposal is {p['status']}, not pending")
-    scope = load_scope(cfg, force=True)
+    log_only = is_log_only(p)
+    # A Log-only proposal is checked against the cached scope (rebuilt anyway when it is older than
+    # scope_max_age_minutes or the rules changed); one that changes the Graph against a fresh scope.
+    scope = load_scope(cfg, force=not log_only)
     errors = validate_proposal(p, scope['visible'], cfg)
     if errors:
         print('Proposal no longer validates against the current scope:')
@@ -1697,7 +1708,9 @@ def cmd_apply(args, cfg):
         print('\nConfirmed with --yes.')
     elif input(f"\nApply these {len(p['steps'])} steps to your Formalizer? Type 'yes': ").strip() != 'yes':
         return print('Not applied. (Use --decline to mark it declined.)')
-    if not args.no_backup:
+    # Backups are on by default, except for Log-only proposals (Log entries are only added, and
+    # fzdaily makes backups several times a day). --backup and --no-backup override the default.
+    if args.backup or (not args.no_backup and not log_only):
         print('Making a backup with fzbackup.py...')
         if subprocess.run([os.path.join(FZBIN, 'fzbackup.py')]).returncode != 0:
             fail('backup failed; nothing was applied')
@@ -1731,8 +1744,8 @@ def cmd_apply(args, cfg):
             break
     p.update({'status': status, 'applied': now_stamp(), 'results': results})
     write_json(proposal_path(args.pid), p)
-    if os.path.exists(SCOPE_PATH):
-        os.remove(SCOPE_PATH)  # new Nodes: rebuild the scope on the next call
+    if not log_only and os.path.exists(SCOPE_PATH):
+        os.remove(SCOPE_PATH)  # new Nodes or edges: rebuild the scope on the next call
     print(f'\nProposal {args.pid}: {status}.')
 
 
@@ -2178,7 +2191,9 @@ def build_parser():
     p = sub.add_parser('apply', help='carry out a proposal (you only)')
     p.add_argument('pid')
     p.add_argument('--decline', action='store_true')
-    p.add_argument('--no-backup', action='store_true')
+    bk = p.add_mutually_exclusive_group()
+    bk.add_argument('--backup', action='store_true', help='back up first (default, except for Log-only proposals)')
+    bk.add_argument('--no-backup', action='store_true', help='do not back up first')
     p.add_argument('--yes', action='store_true', help='do not ask for confirmation (used by fzclaude-web)')
     return ap
 

@@ -331,9 +331,16 @@ Proposals:
 - `note <id> --text "..."`: a one-step proposal for a plain Log entry, e.g.
   the handoff at the end of a session. See `HOWTO.md`.
 - `proposals`, `show <id>`
-- `apply <id> [--no-backup] [--decline]`: **you only**. It validates the
-  proposal again, shows it, asks for `yes`, runs `fzbackup.py`, and then runs
-  the steps in order, stopping at the first failure.
+- `apply <id> [--backup | --no-backup] [--decline]`: **you only**. It validates
+  the proposal again, shows it, asks for `yes`, runs `fzbackup.py`, and then
+  runs the steps in order, stopping at the first failure. A proposal made only
+  of `fzlog` steps is quicker. It is checked against the cached scope, which
+  is still rebuilt when it is older than `scope_max_age_minutes` or the rules
+  changed. It skips the backup unless you pass `--backup` (the Proposals tab
+  leaves the box unticked for these). It also leaves the scope in place
+  afterwards. Any other proposal is checked against a freshly built scope and
+  is backed up first unless you pass `--no-backup`. The scope is then rebuilt
+  on the next call, so that new Nodes and edges show up.
 - `triage <file.json>`: Claude saves suggestions for open checkboxes (see
   "Checkbox triage").
 - `triage-apply <id> --decisions <file> [--dry-run] [--no-backup] [--yes]`:

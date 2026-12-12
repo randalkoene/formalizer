@@ -531,6 +531,8 @@ function showProposal(pid) {
     <div class="step"><div>Step ${r.step}: ${r.rc === 0 ? '<span class="pill pos">ok</span>' : `<span class="pill neg">exit ${r.rc}</span>`}
       ${r.created ? ` created ${linkify(r.created)}` : ''}</div>${r.output ? `<pre>${linkify(r.output)}</pre>` : ''}</div>`).join('');
   const pending = p.status === 'pending';
+  // Log-only proposals only add Log entries, so they skip the backup unless you tick the box.
+  const logOnly = p.steps.every(s => s.argv && s.argv[0] === 'fzlog');
   $('#proposal-detail').innerHTML = `
     <div class="card-head"><h2>${esc(p.title)}</h2>${statusPill(p.status)}</div>
     <p class="muted">Proposed ${esc(fmtStamp(p.created))}${p.context_node ? ` for Node ${linkify(p.context_node)}` : ''}
@@ -538,7 +540,7 @@ function showProposal(pid) {
     ${steps}
     ${results ? `<h2 style="margin-top:12px">Results</h2>${results}` : ''}
     ${pending ? `<div class="apply-bar">
-        <label><input type="checkbox" id="backup" checked> Back up first (fzbackup.py)</label>
+        <label><input type="checkbox" id="backup"${logOnly ? '' : ' checked'}> Back up first (fzbackup.py)${logOnly ? ' <span class="muted">(off by default: Log entries only)</span>' : ''}</label>
         <button class="btn btn-primary" type="button" id="apply">Apply ${p.steps.length} steps</button>
         <button class="btn btn-ghost" type="button" id="decline">Decline</button>
       </div>` : ''}

@@ -718,7 +718,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('not a proposal ID')
             if name == 'decline':
                 return run_fzclaude(['apply', pid, '--decline'])
-            args = ['apply', pid, '--yes'] + ([] if data.get('backup', True) else ['--no-backup'])
+            args = ['apply', pid, '--yes', '--backup' if data.get('backup', True) else '--no-backup']
             return {'job': start_job(args)}
         if name == 'triage-apply':
             tid = str(data.get('tid', ''))
