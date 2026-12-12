@@ -436,6 +436,19 @@ Allowed steps:
   `selected` and `recent`, nor names starting with `_`)
 - `fzedit -M`
 - `fzlog -e -n <id> -T`, `fzlog -c <id>`, `fzlog -C`
+- `fztext`, which fzclaude carries out itself: it changes one part of a Node's
+  stored description and keeps the rest (links included) as it is, which a
+  whole-text `fzedit -T` cannot do without retyping the text. It reads the
+  stored text, makes the change, writes it with `fzedit -M <id> -T`, and
+  checks that the stored text is now exactly the intended result.
+  - `fztext -n <id> -K @KEY -T '@KEY: ...@'` sets a marker such as `@MEMBER:
+    ...@` or `@LABEL: ...@`: it replaces the one already there, or appends it
+    as a new paragraph. A marker that occurs more than once is refused.
+  - `fztext -n <id> -F <old> -T <new>` replaces plain text `<old>` that occurs
+    exactly once in the stored description.
+  - `fztext -n <id> -A <text>` appends a paragraph.
+  The proposal is checked against the Node's current text when it is made
+  and again when it is applied.
 
 Every Node a step refers to must be in scope, and excluded topics cannot be
 added. Text has to be given inline with `-T`, so you see all of it when you

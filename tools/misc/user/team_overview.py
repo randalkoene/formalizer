@@ -16,6 +16,10 @@
 #   @MEMBER: supervisor=<name> start=<YYYYmm[dd]> [end=<YYYYmm[dd]> handoff=no|scheduled|done|n/a
 #            after=continuing|volunteer|staff|left|quit|? contact=yes|no|?]@
 #   (end, handoff, after and contact are for interns; ? means not known yet)
+#   Optional: main=<cluster Node ID> (the person's main project, at most one) and
+#   short=<display name> (spaces written as _), used by team_drawing.py.
+#   Each cluster Node may carry @LABEL: <short display label>@, and its category is a
+#   superior Node with @CATEGORY: <name> order=<n>@ (see team_drawing.py).
 #   A Log entry about a person either belongs to the person Node (e.g. made with the
 #   Node page "entry" button) or starts with the person Node ID in parentheses.
 #   @NEEDSHELP@ in such an entry marks an issue where the person needs help.
@@ -40,6 +44,9 @@ NNL_SHORT = {'team-interns-active': 'intern', 'team-staff': 'staff', 'team-alumn
 
 NODE_ID_RE = re.compile(r'^[0-9]{14}\.[0-9]{1,3}$')
 MEMBER_RE = re.compile(r'@MEMBER:([^@]*)@')
+LABEL_RE = re.compile(r'@LABEL:([^@]*)@')
+CATEGORY_RE = re.compile(r'@CATEGORY:([^@]*)@')
+LEAD_RE = re.compile(r'Lead(?:</b>)?\s*:\s*([^<\n]*)')
 ROLE_RE = re.compile(r'Onboarded for role</b>:\s*([^\n<]*)')
 H3_RE = re.compile(r'<h3>(.*?)</h3>', re.IGNORECASE | re.DOTALL)
 PREFIX_RE = re.compile(r'^\s*(?:<[^>]+>\s*)*\(([0-9]{14}\.[0-9]{1,3})\)')
@@ -113,9 +120,12 @@ def parse_ymd(s: str, end_of_month: bool = False):
 
 
 def cluster_name(text: str) -> str:
+    m = H3_RE.search(text or '')
+    if m and plain_str(m.group(1)):
+        return plain_str(m.group(1))
     s = plain_str(text)
-    i = s.find(' Lead:')
-    return s[:i] if i > 0 else s[:40]
+    m = re.search(r'\s*Lead\s*:', s)  # '<b>Lead</b>:' becomes 'Lead :' once the tags are gone
+    return s[:m.start()] if m and m.start() > 0 else s[:40]
 
 
 def person_name(text: str) -> str:
@@ -151,10 +161,41 @@ def collect_people() -> tuple:
             'member': parse_member(text),
             'nnls': nnls,
             'clusters': [clusters[s] for s in id_list(d.get('superiors')) if s in clusters],
+            'cluster_ids': [s for s in id_list(d.get('superiors')) if s in clusters],
             'last_note': None,
             'needshelp': [],
         }
     return people, clusters
+
+
+def collect_clusters() -> dict:
+    """Cluster Nodes with their name, @LABEL, Lead, and category (a superior Node with @CATEGORY: name order=n@)."""
+    result, categories = {}, {}
+    for c in id_list(node_data(CLUSTERS).get('dependencies')):
+        d = node_data(c)
+        text = d.get('node-text', '')
+        label = LABEL_RE.search(text)
+        lead = LEAD_RE.search(text)
+        name = cluster_name(text)
+        cat = None
+        for s in id_list(d.get('superiors')):
+            if s == CLUSTERS:
+                continue
+            if s not in categories:
+                m = CATEGORY_RE.search(node_data(s).get('node-text', ''))
+                categories[s] = None
+                if m:
+                    words = m.group(1).split()
+                    order = [w.split('=', 1)[1] for w in words if w.startswith('order=')]
+                    categories[s] = {'id': s, 'name': ' '.join(w for w in words if '=' not in w),
+                                     'order': int(order[0]) if order and order[0].isdigit() else 99}
+            if categories[s]:
+                cat = categories[s]
+                break
+        result[c] = {'id': c, 'name': name, 'label': plain_str(label.group(1)) if label else name,
+                     'lead': plain_str(lead.group(1)) if lead else '',
+                     'category': cat['name'] if cat else None, 'category_order': cat['order'] if cat else 99}
+    return result
 
 
 def parse_raw_log(out: str):
@@ -243,6 +284,8 @@ def attention(p: dict, today: date, quiet_days: int, soon_days: int) -> list:
             flags.append(f'handoff {handoff}')
     if cat == 'team-alumni' and p['clusters']:
         flags.append('alumni still in cluster ' + ', '.join(p['clusters']))
+    if m.get('main') and m['main'] not in p.get('cluster_ids', []):
+        flags.append(f'main={m["main"]} is not one of the clusters')
     if cat in ('team-interns-active', 'team-staff'):
         recent_help = [h for h in p['needshelp'] if h[0][:8] >= (today - timedelta(days=quiet_days)).strftime('%Y%m%d')]
         if recent_help:

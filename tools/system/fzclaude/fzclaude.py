@@ -1386,6 +1386,9 @@ FLAG_SPECS = {
     'fzgraph': {'value': set('-M -C -T -H -a -S -D -t -g -p -r -e -s -Y -G -I -U -P'.split()), 'novalue': {'-q'}},
     'fzedit': {'value': set('-M -T -c -H -a -t -g -p -r -e -s -Y -G -I -U -P'.split()), 'novalue': {'-q'}},
     'fzlog': {'value': {'-T', '-n', '-c'}, 'novalue': {'-e', '-C', '-q'}},
+    # fztext is carried out by fzclaude itself: it edits one part of a Node's stored text and
+    # writes the result back with fzedit, so the rest of the text (links included) stays as it is.
+    'fztext': {'value': {'-n', '-K', '-F', '-A', '-T'}, 'novalue': set()},
 }
 # Flags whose values may hold Node IDs or @name references (never free text).
 ID_FLAGS = {'-S', '-D', '-M', '-n', '-c', '-C'}
@@ -1441,6 +1444,77 @@ def raw_html_problem(text: str) -> str:
     return ''
 
 
+# fztext: change one part of a Node's text without rewriting (and losing) the rest.
+#   fztext -n <id> -K @KEY -T '@KEY: ...@'   set the marker @KEY:...@ (replace it, or append it if absent)
+#   fztext -n <id> -F <old> -T <new>          replace <old>, which must occur exactly once
+#   fztext -n <id> -A <text>                  append <text> as a new paragraph
+# The new text follows the same rules as other proposal text; <old> may not hold tags, so it
+# only matches plain text in the stored description.
+MARKER_KEY_RE = re.compile(r'^@[A-Z][A-Z_]*$')
+
+
+def marker_pattern(key: str):
+    return re.compile(re.escape(key) + r':[^@]*@')
+
+
+def fztext_apply_to(raw: str, fd: dict):
+    """The Node text after an fztext step, or (None, reason) if the step does not fit the text."""
+    if '-K' in fd:
+        found = marker_pattern(fd['-K']).findall(raw)
+        if len(found) > 1:
+            return None, f'{fd["-K"]} occurs {len(found)} times in the Node text'
+        if found:
+            return marker_pattern(fd['-K']).sub(lambda m: fd['-T'], raw, count=1), ''
+        return raw.rstrip() + '\n<p>' + fd['-T'] + '</p>\n', ''
+    if '-F' in fd:
+        n = raw.count(fd['-F'])
+        if n != 1:
+            return None, (f'the text to replace occurs {n} times in the stored Node text (it must occur '
+                          'once; formatting tags inside it in the stored text also prevent a match)')
+        return raw.replace(fd['-F'], fd['-T'], 1), ''
+    return raw.rstrip() + '\n<p>' + fd['-A'] + '</p>\n', ''
+
+
+def validate_fztext(fd: dict, err, check_ref):
+    if '-n' not in fd:
+        return err('fztext needs -n <node-id>')
+    check_ref(fd['-n'], 'Node')
+    modes = [k for k in ('-K', '-F', '-A') if k in fd]
+    if len(modes) != 1:
+        return err('fztext needs exactly one of -K (marker), -F (replace) or -A (append)')
+    mode = modes[0]
+    if mode == '-A':
+        if '-T' in fd:
+            return err('fztext -A takes the text itself; no -T')
+        text = fd['-A']
+    else:
+        if '-T' not in fd:
+            return err(f'fztext {mode} needs -T <new text>')
+        text = fd['-T']
+    if not text.strip():
+        return err('fztext text is empty')
+    problem = raw_html_problem(text)
+    if problem:
+        return err(f'text {problem}')
+    if mode == '-K':
+        if not MARKER_KEY_RE.match(fd['-K']):
+            return err(f'-K {fd["-K"]} is not a marker key like @MEMBER')
+        if not marker_pattern(fd['-K']).fullmatch(text):
+            return err(f'-T must be one marker of the form {fd["-K"]}: ...@ (no other @ inside)')
+    if mode == '-F' and ('<' in fd['-F'] or '>' in fd['-F'] or not fd['-F'].strip()):
+        return err('-F text may not be empty or hold tags')
+    nid = fd['-n']
+    if mode != '-A' and not nid.startswith('@') and ID_FULL_RE.match(nid):
+        d = fetch_node(nid)
+        if d is None:
+            return err(f'could not read Node {nid}')
+        new, reason = fztext_apply_to(d['text'], fd)
+        if new is None:
+            return err(reason)
+        if new == d['text']:
+            return err('changes nothing')
+
+
 def validate_proposal(prop: dict, vis: dict, cfg: dict) -> list:
     errors = []
     if not isinstance(prop, dict) or not isinstance(prop.get('title'), str) or not prop['title'].strip():
@@ -1490,7 +1564,9 @@ def validate_proposal(prop: dict, vis: dict, cfg: dict) -> list:
             if problem:
                 err(f'text {problem}')
 
-        if prog == 'fzgraph':
+        if prog == 'fztext':
+            validate_fztext(fd, err, check_ref)
+        elif prog == 'fzgraph':
             if ('-M' in fd) == ('-C' in fd):
                 err('fzgraph needs exactly one of -M or -C')
             elif fd.get('-M') == 'node':
@@ -1683,6 +1759,30 @@ def is_log_only(prop: dict) -> bool:
         for s in steps)
 
 
+def apply_fztext(fd: dict):
+    """Carry out an fztext step: read the stored text, change the one part, write it back with
+    fzedit, and check that the stored text is now exactly the intended result."""
+    nid = fd['-n']
+    d = fetch_node(nid)
+    if d is None:
+        return 1, f'fztext: could not read Node {nid}'
+    new, reason = fztext_apply_to(d['text'], fd)
+    if new is None:
+        return 1, f'fztext: {reason}'
+    if new == d['text']:
+        return 0, 'fztext: the text already reads this way; nothing changed'
+    r = subprocess.run([os.path.join(FZBIN, 'fzedit'), '-M', nid, '-T', new], capture_output=True,
+                       text=True, errors='replace')
+    output = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        return r.returncode, 'fztext: fzedit failed: ' + output
+    after = fetch_node(nid)
+    if after is None or after['text'] != new:
+        return 1, 'fztext: the stored text differs from the intended result; check the Node'
+    old_len, new_len = len(d['text']), len(new)
+    return 0, (output + '\n' if output else '') + f'fztext: Node {nid} text updated ({old_len} -> {new_len} characters)'
+
+
 def cmd_apply(args, cfg):
     if BY_CLAUDE:
         fail('apply must be run by you, not by Claude.')
@@ -1724,6 +1824,16 @@ def cmd_apply(args, cfg):
                 val = re.sub(r'@([\w-]+)', lambda m: created[m.group(1)], val)
             args_out += [flag] if val is None else [flag, val]
         print(f'\n{i}. {s["why"]}\n   {shlex.join([prog] + args_out)}')
+        if prog == 'fztext':
+            rc, output = apply_fztext(dict(parse_flags(prog, args_out)))
+            print(output)
+            res = {'step': i, 'rc': rc, 'output': output[-500:]}
+            results.append(res)
+            if rc != 0:
+                status = 'failed'
+                print(f'Step {i} failed; stopping here.')
+                break
+            continue
         r = subprocess.run([os.path.join(FZBIN, prog)] + args_out, capture_output=True, text=True, errors='replace')
         output = (r.stdout + r.stderr).strip()
         print(output)
