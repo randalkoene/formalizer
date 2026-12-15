@@ -27,7 +27,7 @@ that end then goes into the next session.
 - `review.py` and `review.html`, in this folder: the review page (step 4),
   which you run yourself.
 - `invoicing.py`, in this folder: the tool. Run it as
-  `python3 ~/src/formalizer/tools/system/invoicing/invoicing.py <command>`.
+  `~/src/formalizer/tools/system/invoicing/invoicing.py <command>`.
   - It is not linked into `~/.formalizer/bin` on purpose. The fzclaude guard
     treats every program there as a Formalizer data tool and would make Claude
     ask before each run.
@@ -86,7 +86,7 @@ accepted: the process relies on the WORK flag.
      undecided items.
 
 4. **Randal reviews it in the browser.**
-   `python3 ~/src/formalizer/tools/system/invoicing/review.py`
+   `~/src/formalizer/tools/system/invoicing/review.py`
    opens a page on this machine (http://127.0.0.1:8713/, or the next free port; fzclaude-web uses 8712). Stop it with Ctrl-C.
    - **At the top:** the amount and hours up to the session's end. A second
      amount shows what it would be if every undecided item turned out `yes`.

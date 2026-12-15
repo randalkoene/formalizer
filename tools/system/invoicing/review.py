@@ -7,7 +7,7 @@ right away in the session's files (nodes.tsv, chunks.tsv) and in the ledger (the
 
 This is for Randal to run; it serves the page on this machine only (127.0.0.1).
 
-    python3 ~/src/formalizer/tools/system/invoicing/review.py [--client ccf-bec] [--session N] [--port 8713]
+    ~/src/formalizer/tools/system/invoicing/review.py [--client ccf-bec] [--session N] [--port 8713]
 
 Stop it with Ctrl-C. See README.md.
 """
