@@ -292,7 +292,18 @@ gives its status in words (`40%`, `done`, `obsolete`, `replaced`,
 - `subtree <id> [--depth 3] [--all] [--milestones]`
 - `search <text> [--regex] [--all] [--milestones]`: the search runs inside
   fzclaude, so only matches are returned.
-- `log [--days N | --since T] [--until T] [--node id] [--search text] [--count] [--full]`
+- `log [--days N | --since T] [--until T] [--node id] [--search text] [--count] [--full] [--btf CAT] [--chunks]`:
+  each chunk header shows the chunk's Boolean Tag Flag category (WORK,
+  SELFWORK, SYSTEM, OTHER or NONE), found as in the day review: an override tag
+  (`@WORK@` etc.) in one of its entries, else the BTF of the chunk's Node
+  through the Map of Subtrees. `--btf CAT` keeps only chunks of that category.
+  `--chunks` lists one line per chunk (chunk ID, minutes, category, Node and
+  the start of its description) with no entry text, and the total minutes of
+  the chunks listed; used e.g. to collect billable work for an invoice. The
+  category of a chunk whose Node is outside scope is never shown, and `--btf`
+  never matches such a chunk, because it would describe the hidden Node.
+  Entries filed to another Node (`fzlog -e -n`) count under the category of
+  the chunk they sit in.
 - `checkboxes [--since YYYYmmdd[HHMM]] [--entry] [--count]`: open (unchecked)
   checkboxes in the Log since `checkboxes_since`, grouped by Log entry. Each
   one is named `[<entry-id>:<n>]`, the n-th open checkbox in that entry.

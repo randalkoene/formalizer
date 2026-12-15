@@ -833,6 +833,17 @@ def cmd_search(args, cfg, scope):
         OUT.p(trailer)
 
 
+# The standard raw chunk template (fzloghtml templates/Log_chunk_template.raw) plus a CHUNKINFO line
+# with the chunk ID (t_chunkopen can be time zone adjusted), the chunk's Boolean Tag Flag category
+# as in the day review (@WORK@, @SELFWORK@, @SYSTEM@, @OTHER@ or @NONE@: an override tag in an entry,
+# else the BTF of the chunk's Node through the Map of Subtrees) and its length in minutes.
+# fzloghtml turns the two-character sequence \n in a STR: template into a newline.
+LOG_CHUNK_TEMPLATE = ('STR:CHUNK:{{ t_chunkopen }}:{{ t_chunkclose }}:{{ t_diff }}:{{ node_id }}\\n'
+                      'CHUNKINFO:{{ chunk_id }}:{{ category }}:{{ t_mins }}\\n'
+                      'ENTRIES:\\n{{ entries }}\\n')
+BTF_CATEGORIES = ('WORK', 'SELFWORK', 'SYSTEM', 'OTHER', 'NONE')
+
+
 def parse_log_raw(text: str) -> list:
     chunks, cur, entry, buf, in_text = [], None, None, [], False
     for line in text.split('\n'):
@@ -851,8 +862,16 @@ def parse_log_raw(text: str) -> list:
             # With -n, fzloghtml wraps the open time in a temporal-context link: keep only the stamp.
             stamp = re.search(r'\d{12}', parts[0])
             cur = {'open': stamp.group(0) if stamp else parts[0].strip(), 'close': parts[1].strip(),
-                   'diff': ':'.join(parts[2:-1]).strip(), 'node': parts[-1].strip(), 'entries': []}
+                   'diff': ':'.join(parts[2:-1]).strip(), 'node': parts[-1].strip(), 'entries': [],
+                   'id': '', 'category': '', 'mins': None}
             chunks.append(cur)
+        elif line.startswith('CHUNKINFO:') and cur is not None and not cur['entries'] and not cur['id']:
+            # Only directly after its CHUNK line (entry text is between __BEGIN__ and __END__).
+            parts = line[10:].split(':')
+            if len(parts) == 3 and re.fullmatch(r'\d{12}', parts[0].strip()):
+                cur['id'] = parts[0].strip()
+                cur['category'] = parts[1].strip().strip('@')
+                cur['mins'] = to_int(parts[2].strip(), None)
         elif line.startswith('ENTRY:') and cur is not None:
             parts = line[6:].split(':')
             own = parts[1].strip() if len(parts) > 1 else ''
@@ -865,7 +884,7 @@ def parse_log_raw(text: str) -> list:
 
 def log_entries(cfg, vis, t_from, t_to, node=None, search=None):
     """Visible Log entries as a chronological list of (chunk, entry), plus hidden counts."""
-    a = ['-1', t_from, '-2', t_to, '-F', 'raw', '-o', 'STDOUT', '-E', os.devnull, '-q']
+    a = ['-1', t_from, '-2', t_to, '-F', 'raw', '-o', 'STDOUT', '-E', os.devnull, '-q', '-T', LOG_CHUNK_TEMPLATE]
     if node:
         a += ['-n', node]
     if search:
@@ -908,16 +927,55 @@ def print_log_rows(cfg, vis, rows, full=False):
             close = 'OPEN' if c['close'] in ('', 'OPEN') else fmt_td(c['close'])[11:]
             if c['node'] in vis:
                 OUT.nodes.add(c['node'])
-                OUT.p(f"== {fmt_td(c['open'])}-{close} ({c['diff']}) {c['node']} {ex[c['node']]}")
+                OUT.p(f"== {fmt_td(c['open'])}-{close} ({c['diff']}) {c['category'] or '?'} {c['node']} {ex[c['node']]}")
             else:
+                # The category of a chunk whose Node is outside scope says something about that Node: not shown.
                 OUT.p(f"== {fmt_td(c['open'])}-{close} ({c['diff']}) (chunk Node outside scope)")
             last = c
-        OUT.entries.add(f"{c['open']}.{e['minor']}")
+        OUT.entries.add(f"{c['id'] or c['open']}.{e['minor']}")
         OUT.nodes.add(e['node'])
         text = html_to_text(e['text'])
         text = text if full else one_line(text, cfg['entry_chars'])
         own = f" ({e['own_node']})" if e['own_node'] else ''
         OUT.p(f"  [{e['minor']}]{own} {text}")
+
+
+def print_log_chunks(cfg, vis, rows, args):
+    """One line per chunk, without entry text: chunk ID, minutes, category, Node, start of the Node's
+    description. A chunk whose Node is outside scope (shown because some of its entries are in scope)
+    gives only its ID, minutes and the in-scope Nodes of its entries. Then the total of the chunks listed."""
+    chunks = list({id(c): c for c, _ in rows}.values())
+    entry_nodes = {}
+    for c, e in rows:
+        entry_nodes.setdefault(id(c), [])
+        if e['node'] not in entry_nodes[id(c)]:
+            entry_nodes[id(c)].append(e['node'])
+    maximum = args.max or cfg['max_log_entries']
+    end = len(chunks) - args.offset
+    start = max(0, end - maximum)
+    page = chunks[start:max(end, 0)]
+    ex = excerpts(cfg, list(dict.fromkeys(c['node'] for c in page if c['node'] in vis)), 80)
+    total, unknown = 0, 0
+    for c in page:
+        mins = c['mins']
+        if mins is None:
+            unknown += 1
+        else:
+            total += mins
+        m = f'{mins:>4}' if mins is not None else '   ?'
+        open_mark = ' OPEN' if c['close'] in ('', 'OPEN') else ''
+        cid = c['id'] or c['open']
+        if c['node'] in vis:
+            OUT.nodes.add(c['node'])
+            OUT.p(f"{cid} {m} {c['category'] or '?':<8} {c['node']} {ex[c['node']]}{open_mark}")
+        else:
+            nodes = [n for n in entry_nodes[id(c)] if n in vis]
+            OUT.nodes.update(nodes)
+            OUT.p(f"{cid} {m} {'-':<8} (chunk Node outside scope; entries for {', '.join(nodes)}){open_mark}")
+    OUT.p(f'{len(page)} chunks shown, {total} mins ({total / 60:.2f} h)'
+          + (f', {unknown} without minutes' if unknown else '') + '.')
+    if start > 0:
+        OUT.p(f'... {start} earlier chunks (use --offset {args.offset + (end - start)})')
 
 
 def cmd_log(args, cfg, scope):
@@ -936,10 +994,21 @@ def cmd_log(args, cfg, scope):
         rows, h_entries, h_chunks = node_log_entries(cfg, vis, args.node, t_from, t_to, args.search)
     else:
         rows, h_entries, h_chunks = log_entries(cfg, vis, t_from, t_to, search=args.search)
-    OUT.p(f'Log {fmt_td(t_from)} to {fmt_td(t_to) if t_to != "now" else "now"}: {len(rows)} entries in scope'
-          + hidden_note(cfg, h_entries, f'entries outside scope, {h_chunks} chunks entirely') + '.')
+    btf_note = ''
+    if args.btf:
+        # Only chunks whose own Node is in scope: the category of any other chunk would describe a hidden Node.
+        n_before = len(rows)
+        if rows and not any(c['category'] for c, _ in rows):
+            raise ScopeError('fzloghtml returned no chunk categories (CHUNKINFO lines): is it up to date?')
+        rows = [(c, e) for c, e in rows if c['node'] in vis and c['category'] == args.btf]
+        btf_note = f', {len(rows)} of them in @{args.btf}@ chunks whose Node is in scope'
+    OUT.p(f'Log {fmt_td(t_from)} to {fmt_td(t_to) if t_to != "now" else "now"}: '
+          f'{n_before if args.btf else len(rows)} entries in scope'
+          + hidden_note(cfg, h_entries, f'entries outside scope, {h_chunks} chunks entirely') + btf_note + '.')
     if args.count:
         return
+    if args.chunks:
+        return print_log_chunks(cfg, vis, rows, args)
     # Most recent first when paging, printed in chronological order.
     maximum = args.max or cfg['max_log_entries']
     end = len(rows) - args.offset
@@ -2247,6 +2316,10 @@ def build_parser():
     p.add_argument('--search')
     p.add_argument('--count', action='store_true')
     p.add_argument('--full', action='store_true', help='complete entry text')
+    p.add_argument('--btf', choices=BTF_CATEGORIES,
+                   help='only chunks of this Boolean Tag Flag category (as in the day review) whose Node is in scope')
+    p.add_argument('--chunks', action='store_true',
+                   help='one line per chunk (ID, minutes, category, Node) without entry text, and their total')
     paging(p)
     p = sub.add_parser('checkboxes', help='open (unchecked) checkboxes in the Log')
     p.add_argument('--since', help='YYYYmmdd[HHMM] (default: checkboxes_since in the configuration)')
