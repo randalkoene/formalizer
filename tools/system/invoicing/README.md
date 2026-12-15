@@ -150,6 +150,10 @@ accepted: the process relies on the WORK flag.
    and PDF come from step 8.
 
 10. **When it's paid:** `invoicing.py paid [--session N] [--date YYYY-MM-DD]`.
+    - To fill in an older session's invoice number or date sent, run
+      `invoicing.py sent --session N [--invoice Invoice-YYYY-NN] --date YYYY-MM-DD`.
+      A session already marked paid stays paid.
+    - Running `paid` again corrects the date paid.
 
 11. **Log it** on the invoicing Node. Claude proposes the note with
     `fzclaude note <node> --text ...`: the interval, hours, amount, the links

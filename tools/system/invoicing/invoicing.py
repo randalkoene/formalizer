@@ -818,30 +818,40 @@ def cmd_invoice(args):
     print(f'  HTML: {hpath}')
 
 
+def invoice_label(s: dict) -> str:
+    return s.get('invoice') or 'no invoice number'
+
+
 def cmd_sent(args):
+    """Record that a session's invoice was sent. Also fills in the number or date of an older
+    invoice: a session already paid stays paid."""
     ledger = load_ledger()
     s = find_session(ledger, args.client, args.session)
-    if s['status'] not in ('reported', 'sent') and not args.force:
+    if s['status'] not in ('reported', 'sent', 'paid') and not args.force:
         fail(f"session #{s['session']} is {s['status']}: make its report first")
-    if not (args.invoice or s.get('invoice')):
-        fail('give --invoice: the session has no invoice number yet')
-    s.update({'invoice': args.invoice or s['invoice'], 'status': 'sent',
-              'sent': args.date or datetime.date.today().isoformat()})
+    if args.invoice:
+        s['invoice'] = args.invoice
+    elif not s.get('invoice'):
+        print(f"  Session #{s['session']} has no invoice number; give --invoice if you know it.")
+    if s['status'] != 'paid':
+        s['status'] = 'sent'
+    s['sent'] = args.date or datetime.date.today().isoformat()
     for k in ('pdf', 'link'):
         if getattr(args, k):
             s[k] = getattr(args, k)
     write_json(LEDGER_PATH, ledger)
-    print(f"Session #{s['session']}: {args.invoice} sent on {s['sent']}.")
+    print(f"Session #{s['session']} ({invoice_label(s)}) sent on {s['sent']}"
+          + (f", paid on {s['paid']}." if s['status'] == 'paid' else '.'))
 
 
 def cmd_paid(args):
     ledger = load_ledger()
     s = find_session(ledger, args.client, args.session)
-    if s['status'] != 'sent' and not args.force:
+    if s['status'] not in ('sent', 'paid') and not args.force:
         fail(f"session #{s['session']} is {s['status']}, not sent")
     s.update({'status': 'paid', 'paid': args.date or datetime.date.today().isoformat()})
     write_json(LEDGER_PATH, ledger)
-    print(f"Session #{s['session']} ({s['invoice']}) paid on {s['paid']}.")
+    print(f"Session #{s['session']} ({invoice_label(s)}) paid on {s['paid']}.")
 
 
 def build_parser():
@@ -922,7 +932,8 @@ def build_parser():
     p = sub.add_parser('sent', help='record that the invoice was sent')
     client_arg(p)
     p.add_argument('--session', type=int)
-    p.add_argument('--invoice', help='e.g. Invoice-2026-01 (default: the one the invoice command made)')
+    p.add_argument('--invoice', help='e.g. Invoice-2026-01 (default: the one the invoice command made). '
+                                     'Also fills in the number of an older invoice; a paid session stays paid.')
     p.add_argument('--date', help='YYYY-MM-DD (default: today)')
     p.add_argument('--pdf')
     p.add_argument('--link')
