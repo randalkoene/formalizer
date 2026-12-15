@@ -69,6 +69,10 @@ btf_nnl = form.getvalue('btf_nnl')
 excerpt_size = form.getvalue('excerpt_size')
 countby = form.getvalue('countby')
 
+# Nodes worked on: Nodes with Log chunks in this interval (dates as YYYY-MM-DD or YYYYmmdd)
+logged_from = form.getvalue('logged_from')
+logged_through = form.getvalue('logged_through')
+
 draggable = form.getvalue('draggable')
 suggest = form.getvalue('suggest')
 
@@ -103,7 +107,9 @@ search_recreate_str += append_to_str('btf')
 search_recreate_str += append_to_str('btf_nnl')
 search_recreate_str += append_to_str('excerpt_size')
 search_recreate_str += append_to_str('countby')
-if search_recreate_str[-1] == '&':
+search_recreate_str += append_to_str('logged_from')
+search_recreate_str += append_to_str('logged_through')
+if search_recreate_str.endswith('&'):
     search_recreate_str = search_recreate_str[:-1]
 
 #<link rel="stylesheet" href="https://www.w3schools.com/w3css/4/w3.css">
@@ -273,6 +279,57 @@ def Graph_search(searchstr: str, listname: str) -> bool:
     return try_command_call(searchcmd)
 
 
+def date_stamp(datestr: str) -> str:
+    '''YYYY-MM-DD (from an HTML date input) or YYYYmmdd as YYYYmmdd, or '' if not a valid date.'''
+    from datetime import datetime
+    datestr = datestr.strip().replace('-', '')
+    try:
+        datetime.strptime(datestr, '%Y%m%d')
+    except ValueError:
+        return ''
+    return datestr
+
+
+def Logged_Nodes(t_from: str, t_through: str):
+    '''Nodes with Log chunks that opened from day t_from through day t_through (YYYYmmdd),
+    as a list of (Node ID, minutes, chunks, latest chunk ID), most minutes first.
+    None if fzloghtml fails.'''
+    import re, subprocess
+    template = 'STR:{{ chunk_id }} {{ node_id }} {{ t_mins }}\n'
+    thecmd = ['./fzloghtml', '-1', t_from+'0000', '-2', t_through+'2359', '-T', template,
+              '-o', 'STDOUT', '-N', '-q', '-E', 'STDOUT', '-W', 'STDOUT']
+    print(f'thecmd = {" ".join(thecmd)}')
+    try:
+        res = subprocess.run(thecmd, capture_output=True, timeout=120)
+    except Exception as ex:
+        print(ex)
+        return None
+    out = res.stdout.decode(errors='replace')
+    if res.returncode != 0:
+        print(out)
+        return None
+    pattern = re.compile(r'^([0-9]{12}) ([0-9]{14}\.[0-9]+)(?: ([0-9]+))?$')
+    nodes = {}
+    for line in out.split('\n'):
+        m = pattern.match(line.strip())
+        if not m:
+            continue
+        cid, nid, mins = m.groups()
+        mins = int(mins) if mins else 0
+        if nid in nodes:
+            nodes[nid][0] += mins
+            nodes[nid][1] += 1
+            nodes[nid][2] = max(nodes[nid][2], cid)
+        else:
+            nodes[nid] = [mins, 1, cid]
+    return sorted([ (nid, v[0], v[1], v[2]) for nid, v in nodes.items() ], key=lambda x: -x[1])
+
+
+def fill_NNL(listname: str, nodeids: list) -> bool:
+    fillcmd = f"./fzgraph -q -E STDOUT -L add -l '{listname}' -S '{','.join(nodeids)}'"
+    return try_command_call(fillcmd)
+
+
 def Call_Error(msg: str):
     print('-->')
     print(f'<b>Error: {msg} See page source view for call output.</b>')
@@ -391,13 +448,45 @@ def render_search_results():
     else:
         print('-->')
 
-    # *** should add t_created_from and t_created_through here
-    # Note: This step just creates a list of Nodes in searchresultsNNL, this does not render.
-    print(f'<!-- Graph_search("{searchstring}",{searchresultsNNL}) output')
-    if not Graph_search(searchstring, searchresultsNNL):
-        Call_Error('Search returned error.')
-    else:
+    if logged_from:
+        # Nodes worked on: the Nodes of Log chunks in the interval, instead of a Graph search.
+        t_from = date_stamp(logged_from)
+        t_through = date_stamp(logged_through) if logged_through else date_stamp(strftime('%Y%m%d'))
+        if (not t_from) or (not t_through):
+            print('<!--')
+            Call_Error(f'Invalid Log interval dates ({logged_from}, {logged_through}).')
+        print(f'<!-- Logged_Nodes({t_from},{t_through}) output')
+        logged = Logged_Nodes(t_from, t_through)
+        if logged is None:
+            Call_Error('Unable to get Log chunks for the interval.')
         print('-->')
+        if logged:
+            print(f'<!-- fill_NNL({searchresultsNNL}) output')
+            # The shown list is in Log order of the most recent chunk of each Node.
+            by_latest = sorted(logged, key=lambda x: x[3])
+            if not fill_NNL(searchresultsNNL, [ nid for nid, mins, chunks, latest in by_latest ]):
+                Call_Error('Unable to add Nodes to Named Node List.')
+            print('-->')
+        total_mins = sum([ mins for nid, mins, chunks, latest in logged ])
+        total_chunks = sum([ chunks for nid, mins, chunks, latest in logged ])
+        print(f'<p><b>Nodes worked on from {t_from} through {t_through}:</b> {len(logged)} Nodes, {total_chunks} Log chunks, {total_mins/60:.1f} hours. Listed below in the order of the most recent Log chunk of each Node.</p>')
+        if not logged:
+            print(graphsearch_results_tail)
+            return
+        print('<details><summary>Time per Node (most first)</summary>')
+        print('<table class="batchmodify"><tbody><tr><th>Node</th><th>hours</th><th>chunks</th><th>latest chunk</th><th>Log</th></tr>')
+        for nid, mins, chunks, latest in logged:
+            loglink = f'/cgi-bin/fzloghtml-cgi.py?node={nid}&startfrom={t_from}0000&endbefore={t_through}2359'
+            print(f'<tr><td><a href="/cgi-bin/fzlink.py?id={nid}">{nid}</a></td><td>{mins/60:.2f}</td><td>{chunks}</td><td><a href="/cgi-bin/fzlink.py?id={latest}">{latest}</a></td><td><a href="{loglink}" target="_blank">Log</a></td></tr>')
+        print('</tbody></table></details>')
+    else:
+        # *** should add t_created_from and t_created_through here
+        # Note: This step just creates a list of Nodes in searchresultsNNL, this does not render.
+        print(f'<!-- Graph_search("{searchstring}",{searchresultsNNL}) output')
+        if not Graph_search(searchstring, searchresultsNNL):
+            Call_Error('Search returned error.')
+        else:
+            print('-->')
 
     print('<!-- Render search results Named Node List -->')
     if draggable:

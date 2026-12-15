@@ -21,6 +21,24 @@
 Go to Node (or Log chunk / Log entry) by ID: <input type="text" name="id" size="20" placeholder="20261128151446.1"> <input type="submit" value="Show" />
 </p>
 </form>
+
+<form action="/cgi-bin/fzgraphsearch-cgi.py" method="post">
+<p>
+Nodes worked on (with Log chunks) from <input type="date" name="logged_from" id="logged_from" required> through <input type="date" name="logged_through" id="logged_through" required> <input type="submit" value="Show" />
+</p>
+</form>
+<script>
+// Preset the Log interval to the last week: from 7 days ago through today (local dates).
+(function() {
+  function ymd(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  const today = new Date();
+  const weekago = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7);
+  document.getElementById('logged_from').value = ymd(weekago);
+  document.getElementById('logged_through').value = ymd(today);
+})();
+</script>
 <hr>
 
 <form action="/cgi-bin/fzgraphsearch-cgi.py" method="post">
